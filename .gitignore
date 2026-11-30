@@ -56,3 +56,8 @@ Thumbs.db
 .idea/
 
 data2/COVID19.csv
+
+# macOS metadata
+__MACOSX/
+.DS_Store
+._*
