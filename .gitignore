@@ -61,3 +61,6 @@ data2/COVID19.csv
 __MACOSX/
 .DS_Store
 ._*
+
+# Python package build metadata
+*.egg-info/

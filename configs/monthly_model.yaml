@@ -1,0 +1,65 @@
+target_config: configs/monthly_target.yaml
+
+experiment:
+  name: monthly_covid_mortality_2022_only
+  dataset: data/processed/monthly_model_panel.csv
+  output_dir: results/monthly_2022_only
+  random_state: 42
+
+validation:
+  train_years: [2022]
+  train_end_exclusive: "2022-12-01"
+  test_years: [2023]
+  purge_months: 1
+  group_column: iso3
+  time_column: date
+  region_column: who_region
+
+features:
+  epidemiological:
+    - owid_cases_index_lag1
+    - owid_cases_index_lag2
+    - owid_deaths_index_lag1
+    - owid_deaths_index_lag2
+    - owid_rt_clean_lag1
+    - owid_rt_clean_lag2
+    - owid_cases_index_previous_3m_mean
+    - owid_deaths_index_previous_3m_mean
+
+  contextual:
+    - clim_tmp_z_lag1
+    - clim_pre_z_lag1
+    - clim_vap_z_lag1
+    - clim_dtr_z_lag1
+    - clim_cld_z_lag1
+    - wb_population_65plus_pct_lag12
+    - wb_gdp_per_capita_ppp_lag12
+    - wb_basic_drinking_water_pct_lag12
+    - wb_basic_sanitation_pct_lag12
+    - wb_health_expenditure_pct_gdp_lag12
+    - wb_unemployment_pct_lag12
+    - wb_pm25_exposure_lag12
+    - wb_population_density_lag12
+    - wb_urban_population_pct_lag12
+    - wb_life_expectancy_lag12
+    - wb_gdp_growth_pct_lag12
+
+models:
+  - ridge
+  - random_forest
+  - xgboost
+
+preprocessing:
+  imputation: median
+  add_missing_indicators: true
+  fit_on_training_only: true
+
+evaluation:
+  metrics:
+    - mae
+    - rmse
+    - r2
+    - spearman
+    - kendall
+  bootstrap_repetitions: 500
+  bootstrap_group: iso3

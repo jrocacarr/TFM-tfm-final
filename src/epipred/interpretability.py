@@ -16,15 +16,26 @@ def explain_tree_model(model, X: pd.DataFrame, output_dir, model_name="model", m
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    if not hasattr(model, "named_steps") or not {"prep", "model"}.issubset(model.named_steps):
-        raise TypeError("S'espera un Pipeline amb les etapes 'prep' i 'model'.")
+    if not hasattr(model, "named_steps") or "model" not in model.named_steps:
+        raise TypeError("S'espera un Pipeline amb una etapa 'model'.")
+
+    preprocessing_step = (
+        "prep" if "prep" in model.named_steps
+        else "imputer" if "imputer" in model.named_steps
+        else None
+    )
+
+    if preprocessing_step is None:
+        raise TypeError(
+            "El Pipeline necesita una etapa 'prep' o 'imputer'."
+        )
     if not isinstance(X, pd.DataFrame):
         raise TypeError("X ha de ser un DataFrame per conservar els noms de les variables.")
 
     output = Path(output_dir)
     output.mkdir(parents=True, exist_ok=True)
     sample = X.iloc[:max_samples].copy()
-    prep = model.named_steps["prep"]
+    prep = model.named_steps[preprocessing_step]
     estimator = model.named_steps["model"]
     transformed = prep.transform(sample)
     try:
