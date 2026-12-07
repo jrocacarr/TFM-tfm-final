@@ -518,7 +518,7 @@ def run_deep_experiments(
     feature_sets: list[str] | None = None,
     config_path: str = "configs/weekly_model.yaml",
 ) -> dict[str, Any]:
-    """Train LSTM and Transformer on the current weekly modelling panel."""
+    """Train MLP, GRU, LSTM and Transformer on the weekly panel."""
     ensure_dirs()
 
     config = load_yaml(config_path)
@@ -590,7 +590,7 @@ def run_deep_experiments(
 
     feature_sets = feature_sets or [
         "epidemiological",
-        "epidemiological_contextual",
+        "contextual",
     ]
 
     metrics_rows = []
