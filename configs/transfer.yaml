@@ -1,28 +1,28 @@
-# Dataset de malalties objectiu: CSV país-setmana ja harmonitzat al mateix esquema.
-# No s'inclouen dades d'aquestes malalties al repositori.
+# Transfer learning des de COVID-19 cap a grip A i grip espanyola.
+# Les dades objectiu no s'inclouen al repositori.
+
+feature_set: epidemiological
+
 source_checkpoints:
   lstm: models/deep_lstm.pt
   transformer: models/deep_transformer.pt
 
-# Per a cada malaltia, configura períodes que existeixin realment al CSV.
 targets:
   influenza_a:
     enabled: true
     dataset: data/processed/influenza_a_weekly.csv
-    target: future_deaths_per_100k_4w
-    train_years: []
-    test_years: []
-  spanish_flu:
-    enabled: true
-    dataset: data/processed/spanish_flu_weekly.csv
-    target: future_deaths_per_100k_4w
-    train_years: []
-    test_years: []
-  hantavirus:
-    enabled: true
-    dataset: data/processed/hantavirus_weekly.csv
-    target: future_deaths_per_100k_4w
+    target_column: target_future_deaths_per_100k_4w
     train_years: []
     test_years: []
 
-strategies: [scratch, frozen_encoder, full_finetuning]
+  spanish_flu:
+    enabled: true
+    dataset: data/processed/spanish_flu_weekly.csv
+    target_column: target_future_deaths_per_100k_4w
+    train_years: []
+    test_years: []
+
+strategies:
+  - scratch
+  - frozen_encoder
+  - full_finetuning

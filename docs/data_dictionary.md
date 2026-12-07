@@ -1,40 +1,132 @@
 # Diccionari de dades
 
-El conjunt de dades principal és un panell setmanal per país. Les denominacions locals poden variar respecte als fitxers originals; el preprocessament les normalitza.
+El projecte utilitza diversos conjunts derivats. Cal distingir el
+panell mensual, el panell setmanal, els índexs descriptius i els
+objectius predictius.
 
-| Variable | Origen | Freqüència | Descripció / unitat |
-|---|---|---|---|
-| `iso3` | OMS / ISO-3166 | Per país | Codi ISO alfa-3 |
-| `country` | OMS | Per país | Nom de país retornat per l'OMS |
-| `who_region` | OMS | Per país | Regió OMS (AFRO, AMRO, SEARO, EURO, EMRO, WPRO) |
-| `week_start` | Derivada | Setmanal | Dilluns de la setmana ISO |
-| `year`, `week` | Derivada | Setmanal | Any i setmana ISO |
-| `new_cases` | OMS COVID-19 | Setmanal | Nous casos reportats durant la setmana |
-| `new_deaths` | OMS COVID-19 | Setmanal | Noves morts reportades durant la setmana |
-| `cumulative_cases` | OMS COVID-19 | Setmanal | Últim recompte acumulat disponible dins de la setmana |
-| `cumulative_deaths` | OMS COVID-19 | Setmanal | Últim recompte acumulat disponible dins de la setmana |
-| `population` | World Bank WDI `SP.POP.TOTL` | Anual, retardada un any i alineada a setmana | Població total del país |
-| `gdp_per_capita_usd` | World Bank WDI `NY.GDP.PCAP.CD` | Anual, retardada un any i alineada a setmana | PIB per càpita en USD corrents |
-| `health_expenditure_pct_gdp` | World Bank WDI `SH.XPD.CHEX.GD.ZS` | Anual, retardada un any i alineada a setmana | Despesa sanitària com a percentatge del PIB |
-| `health_expenditure_per_capita_usd` | World Bank WDI `SH.XPD.CHEX.PC.CD` | Anual, retardada un any i alineada a setmana | Despesa sanitària per càpita en USD corrents |
-| `temperature_mean` | Fitxer climàtic harmonitzat | Setmanal | Temperatura mitjana en °C; proveïdor pendent |
-| `humidity_mean` | Fitxer climàtic harmonitzat | Setmanal | Humitat relativa mitjana en %; proveïdor pendent |
-| `*_ma4` | Derivada | Setmanal | Mitjana mòbil retrospectiva de quatre setmanes, inclosa la setmana actual |
-| `*_lag1`, `*_lag2`, `*_lag3` | Derivada | Setmanal | Retards d'una, dues i tres setmanes |
-| `future_deaths_per_100k_4w` | Derivada | Setmanal | Proxy provisional: morts reportades en les quatre setmanes posteriors dividides per la població de la setmana d'origen i multiplicades per 100.000 |
+## Identificadors i temps
 
-## Tractament de valors absents i revisions
+| Variable | Descripció |
+|---|---|
+| `iso3` | Codi de país ISO alfa-3 |
+| `country` | Nom del país |
+| `who_region` | Regió OMS |
+| `date` | Primer dia del mes |
+| `week_start` | Dilluns de la setmana ISO |
+| `year`, `week` | Any i setmana ISO |
 
-Les setmanes no observades s'incorporen com a files amb valors epidemiològics absents. No s'interpreten com a zero. Les correccions negatives reportades per l'OMS es conserven i es quantifiquen a l'informe de qualitat; no es trunquen automàticament.
+## Variables epidemiològiques
 
-Els indicadors del World Bank són anuals i s'uneixen per `iso3` i `year` després d'aplicar el retard conservador configurat (un any per defecte). La seva presència en cada fila setmanal no implica que s'hagi mesurat cada setmana.
+| Variable | Descripció |
+|---|---|
+| `owid_cases_index` | Nous casos per milió agregats al mes |
+| `owid_deaths_index` | Noves defuncions per milió agregades al mes |
+| `owid_rt_clean` | Taxa de reproducció depurada; ús complementari |
+| `weekly_cases_per_million` | Casos setmanals per milió |
+| `weekly_deaths_per_million` | Defuncions setmanals per milió |
+| `rt_mean` | Mitjana setmanal de la taxa de reproducció |
+| `who_hospitalizations_*` | Indicadors clínics OMS; cobertura limitada |
+| `who_icu_admissions_*` | Indicadors d'UCI OMS; cobertura limitada |
 
-## Objectiu provisional
+Els recomptes negatius de correcció i les absències s'han de tractar
+segons les regles de qualitat de cada font. No s'han de convertir
+automàticament en zeros.
 
-Per al país \(c\) i la setmana \(t\):
+## Variables climàtiques
 
-\[
-Y_{c,t}=\frac{D_{c,t+1}+D_{c,t+2}+D_{c,t+3}+D_{c,t+4}}{P_{c,t}}\times100\,000.
-\]
+Les variables `clim_*` provenen del processament CRU-CY. Inclouen
+anomalies o transformacions climàtiques mensuals, com ara temperatura,
+precipitació, pressió de vapor, rang diürn de temperatura i
+nuvolositat.
 
-L'objectiu només es calcula si les quatre setmanes futures tenen morts reportades vàlides i la població és positiva. És un proxy de mortalitat reportada futura, no una escala clínica de gravetat.
+Les anomalies utilitzen 1991–2020 com a període de referència.
+No s'assumeix que un valor climàtic més alt impliqui necessàriament
+més gravetat.
+
+## Variables socioeconòmiques i demogràfiques
+
+Les variables `wb_*` provenen del World Bank. Entre d'altres:
+
+- PIB per càpita i creixement del PIB.
+- Despesa sanitària.
+- Esperança de vida.
+- Població de 65 anys o més.
+- Densitat i urbanització.
+- Accés a aigua potable i sanejament.
+- Exposició a PM2.5.
+- Disponibilitat de professionals i recursos sanitaris.
+
+Són indicadors anuals. Quan s'incorporen a dades mensuals o setmanals
+s'aplica el retard definit en el procés de preparació. La repetició
+d'un valor anual no el converteix en una mesura mensual o setmanal.
+
+## Índexs descriptius
+
+### IES
+
+Índex d'impacte epidemiològic-sanitari. El nucli implementat combina:
+
+- T: transmissibilitat, representada principalment per incidència.
+- M: mortalitat, representada principalment per defuncions per milió.
+
+La dimensió clínica S s'analitza com a extensió separada quan la
+cobertura d'hospitalitzacions i UCI ho permet.
+
+La normalització robusta utilitza transformació logarítmica quan
+correspon i percentils de referència. Els pesos s'analitzen amb
+sensibilitat.
+
+### VSE i IGC
+
+El VSE implementat resumeix vulnerabilitat socioeconòmica mitjançant
+indicadors demogràfics, econòmics i de condicions de vida.
+
+L'IGC combina l'IES i el VSE. La configuració principal és 0,75 per
+a l'IES i 0,25 per al VSE, amb sensibilitat a pesos alternatius.
+
+En la implementació actual, el VSE no incorpora encara un component
+climàtic explícit. Les variables climàtiques es mantenen com a
+predictores contextuals independents.
+
+## Objectius predictius
+
+### Objectiu mensual
+
+`target_future_deaths_per_100k_1m`
+
+Defuncions COVID-19 reportades per cada 100.000 habitants durant
+el mes natural següent. Es construeix a partir de la sèrie OWID
+mensual i s'exclou el període contemporani.
+
+### Objectiu setmanal
+
+`target_future_deaths_per_100k_4w`
+
+Suma de les defuncions reportades per milió durant les quatre
+setmanes ISO posteriors, convertida a defuncions per 100.000.
+
+L'objectiu només es calcula quan hi ha informació vàlida per a
+les quatre setmanes futures.
+
+Aquests dos objectius són proxies de mortalitat reportada futura.
+No són mesures clíniques universals de gravetat i no s'han de
+comparar directament entre freqüències.
+
+## Retards i finestres
+
+- `*_lag1`, `*_lag2`, etc.: valor retardat respecte del període
+  d'origen.
+- `*_previous_4w_mean`: mitjana retrospectiva de les quatre
+  setmanes anteriors.
+- `*_lag12`: valor anual retardat dotze mesos, quan correspon.
+
+Les variables predictives han d'estar disponibles en el moment
+en què s'emet la predicció. No s'han d'incorporar observacions
+futures ni components directes de l'objectiu.
+
+## Valors absents
+
+Les absències no s'interpreten com a zeros. Els imputadors s'ajusten
+només amb les dades d'entrenament. Els indicadors amb cobertura
+insuficient s'utilitzen en anàlisis complementàries o subconjunts
+justificats.

@@ -1,35 +1,101 @@
 # Decisions metodològiques i limitacions
 
-Aquest document separa les decisions implementades de les qüestions que encara necessiten validació acadèmica.
+Aquest document diferencia les decisions implementades dels
+experiments encara pendents.
 
-## Decisions implementades
+## Fonts i integració
 
-1. **Unitat d'anàlisi:** país-setmana ISO; les fonts diàries o setmanals de l'OMS s'agreguen per setmana ISO.
-2. **Setmanes absents:** s'introdueixen a l'eix temporal però les variables reportades romanen absents. No s'imputen zeros.
-3. **Revisions de la font:** es conserven els valors negatius de correcció i es comptabilitzen a l'informe de qualitat.
-4. **Integració WDI:** unió per codi ISO3 i any, amb retard conservador d'un any per defecte (`release_lag_years`). No es fa interpolació temporal automàtica dels indicadors anuals.
-5. **Clima:** entrada CSV normalitzada i opcional. El proveïdor, la llicència i la granularitat s'han de definir abans de l'experiment final.
-6. **Objectiu:** mortalitat reportada acumulada a les quatre setmanes posteriors, per 100.000 habitants. És un proxy provisional.
-7. **Predictors:** imputació dins del pipeline i ajustada només amb les dades d'entrenament. Les variables de recompte contemporani i acumulat no s'inclouen com a predictors; sí que es permeten retards i mitjanes retrospectives.
-8. **Validació temporal:** folds sobre setmanes úniques, no sobre l'ordre de les files país-setmana. S'aplica una bretxa de quatre setmanes per reduir el solapament entre les etiquetes futures de train i validació.
-9. **Validació geogràfica:** LORO, deixant fora una regió OMS cada vegada. Només s'han d'informar les regions efectivament presents a les dades.
-10. **Deep learning:** seqüències de longitud configurable dins de cada país; s'eliminen finestres que travessen setmanes no consecutives. Imputació/escalat ajustats amb train i early stopping temporal.
-11. **Transfer learning:** arquitectura i predictors han de coincidir exactament; si no, el codi bloqueja la transferència. Es comparen entrenament des de zero, encoder congelat i fine-tuning complet.
-12. **Interpretabilitat:** Tree SHAP per models d'arbres i Gradient SHAP per models profunds. Per als models seqüencials, les contribucions s'agreguen al llarg del temps sumant-les per predictor.
+1. OWID és la font principal dels casos i defuncions COVID-19
+   utilitzats en els panells mensual i setmanal.
+2. L'OMS aporta metadades geogràfiques i indicadors clínics
+   complementaris. Les sèries OMS i OWID no es tracten com si fossin
+   fonts independents del mateix fenomen.
+3. CRU-CY v4.10 aporta variables climàtiques mensuals.
+4. World Bank WDI aporta variables socioeconòmiques i demogràfiques
+   anuals.
+5. Les dades brutes i processades no es versionen al repositori.
 
-## Decisions pendents de validació
+## Índexs descriptius
 
-- La definició de gravetat: mortalitat reportada, hospitalització, UCI, letalitat o un indicador compost.
-- La idoneïtat de COVID-19 com a domini font per transferir coneixement a altres malalties.
-- El proveïdor climàtic, les variables, la resolució i el tractament de dades meteorològiques agregades a país.
-- La comparabilitat entre les definicions de casos/morts per a COVID-19, grip A, grip espanyola i hantavirus.
-- La interpretació epidemiològica d'una taxa de morts reportades i el biaix derivat de notificació, testatge i revisions retrospectivament.
-- Els anys definitius d'entrenament/test i la cobertura mínima per país/regió.
-- La necessitat de bootstrap per blocs temporals o països en els intervals d'incertesa finals.
+1. L'IES representa l'impacte epidemiològic-sanitari observat.
+2. El nucli de l'IES combina transmissibilitat i mortalitat.
+3. La dimensió clínica es manté com a extensió per la cobertura
+   limitada d'hospitalitzacions i UCI.
+4. El VSE actual resumeix vulnerabilitat socioeconòmica.
+5. L'IGC combina IES i VSE amb pesos principals 0,75/0,25.
+6. Es fa sensibilitat amb pesos alternatius.
+7. El VSE actual no incorpora encara un component climàtic explícit.
+   Les variables climàtiques es mantenen en el panell predictiu i
+   s'analitzen separadament.
+8. No s'interpreta el PIB, la despesa sanitària, la densitat ni les
+   variables climàtiques amb una direcció universal sense justificació.
 
-## No fer
+## Objectius predictius
 
-- No presentar els resultats de COVID-19 com a validació d'una malaltia diferent.
-- No completar valors absents amb zero sense evidència que la no-notificació signifiqui absència d'esdeveniments.
-- No interpretar els indicadors WDI anuals com a dades setmanals.
-- No reportar valors, comparacions, llindars SHAP o guanys de transfer learning fins a executar i revisar els experiments amb dades reals.
+1. L'objectiu mensual és la mortalitat reportada del mes següent.
+2. L'objectiu setmanal és la suma de la mortalitat reportada durant
+   les quatre setmanes següents.
+3. Ambdós són proxies predictius, no escales clíniques universals.
+4. No es comparen directament les mètriques dels objectius mensual
+   i setmanal.
+5. No es converteixen absències en zeros sense evidència que
+   representin absència real d'esdeveniments.
+
+## Models i validació
+
+1. Els models clàssics mensuals i setmanals es comparen amb
+   referències simples.
+2. Les particions temporals s'ajusten a la freqüència i l'horitzó
+   de cada objectiu.
+3. La validació geogràfica LORO deixa fora una regió OMS cada vegada.
+4. Els intervals bootstrap es calculen per país quan és possible.
+5. Les etiquetes setmanals de quatre setmanes consecutives poden
+   compartir part del període futur; les observacions no s'han de
+   tractar com a episodis independents.
+6. La comparació de MAE, RMSE, R² i correlacions ha de considerar
+   la distribució del target, especialment la proporció elevada
+   de zeros en algunes regions.
+
+## Deep learning
+
+1. Les arquitectures implementades són LSTM i Transformer.
+2. Les seqüències es construeixen per país i només amb setmanes
+   consecutives.
+3. Les setmanes amb objectiu absent poden continuar formant part
+   de l'historial predictor; només cal que l'objectiu de la setmana
+   final de la seqüència sigui vàlid.
+4. Imputació i escalat s'ajusten exclusivament amb dades de train.
+5. S'utilitza validació temporal interna i early stopping.
+6. Els checkpoints s'han de generar amb el mateix panell, objectiu
+   i predictors que s'utilitzaran en la comparació final.
+
+## Interpretabilitat
+
+1. Tree SHAP s'utilitza per als models d'arbres.
+2. Gradient SHAP s'utilitza per als models profunds quan hi ha
+   checkpoints compatibles.
+3. En les seqüències, les contribucions s'agreguen al llarg de
+   l'eix temporal.
+4. SHAP descriu el comportament del model i no demostra causalitat.
+
+## Transfer learning
+
+1. Els dominis objectiu previstos són grip A i grip espanyola.
+2. Es comparen entrenament des de zero, encoder congelat i
+   fine-tuning complet.
+3. L'arquitectura, els noms i l'ordre dels predictors han de coincidir.
+4. La transferència només es considera executada quan existeixen
+   dades harmonitzades, checkpoints compatibles i mètriques calculades.
+5. La grip espanyola pot requerir proxies històrics parcials. No
+   s'han d'equiparar automàticament amb les definicions modernes.
+
+## Limitacions que s'han de declarar
+
+- Canvis en la vigilància i notificació de COVID-19.
+- Cobertura limitada dels indicadors clínics.
+- Cobertura desigual de les variables socioeconòmiques i climàtiques.
+- Desplaçament de distribució entre períodes.
+- Objectiu de mortalitat reportada amb una distribució asimètrica
+  i molts valors zero.
+- Dependència entre etiquetes setmanals consecutives.
+- Transferència entre malalties amb definicions i registres diferents.
