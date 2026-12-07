@@ -1,50 +1,42 @@
 # Dades del projecte
 
-Les dades d'origen no es distribueixen dins del repositori. Abans de descarregar-les o compartir-les, comprova les condicions d'ús, citació i redistribució de cada proveïdor.
+Les dades d'origen i els panells derivats no es distribueixen dins del repositori. Abans de descarregar-les o compartir-les, comprova les condicions d'ús, citació i redistribució de cada proveïdor. Les rutes següents són relatives a l'arrel del projecte.
 
-## OMS — COVID-19
+## COVID-19 — Our World in Data i OMS
 
-- Pàgina oficial: <https://data.who.int/dashboards/covid19/data>
-- Fitxer setmanal utilitzat pel codi: enllaç `WHO-COVID-19-global-data.csv` de la pàgina oficial.
-- Destinació local: `data/raw/who/who_covid19.csv`.
-- El script desa la URL, la data UTC, mida, columnes i SHA-256 a `data/raw/metadata/source_manifest.json`.
-
-La OMS informa que des d'agost de 2023 ja no exigeix notificació diària i que actualitza setmanalment les sèries; les observacions històriques poden ser corregides retrospectivament. Els recomptes depenen de les definicions, la detecció, les proves i les pràctiques de notificació. No tractis automàticament una observació absent com un zero.
+- **OWID** és la font principal dels casos i defuncions utilitzats en els panells mensual i setmanal.
+- **OMS** aporta informació geogràfica i indicadors clínics complementaris. Les sèries OMS i OWID del mateix fenomen no s'han de tractar com a observacions independents.
+- La descàrrega OMS configurada es desa a `data/raw/who/who_covid19.csv`; consulta `configs/sources.yaml` per a la URL i les opcions.
+- Les dades notificades poden ser revisades i depenen de definicions, detecció i pràctiques de vigilància. Una observació absent no equival automàticament a zero.
 
 ## World Bank — World Development Indicators
 
 - Catàleg: <https://databank.worldbank.org/source/world-development-indicators>
 - API v2: <https://api.worldbank.org/v2/>
-- Destinació local: `data/raw/worldbank/`.
+- Indicadors i retard de disponibilitat configurats: `configs/sources.yaml`.
+- Les dades anuals s'uneixen als panells amb un retard conservador definit a la configuració. Repetir un valor anual en files setmanals o mensuals no el converteix en una mesura d'aquesta freqüència.
+- La cobertura varia segons l'indicador i el país. No s'han d'imputar absències a zero.
 
-Indicadors configurats a `configs/sources.yaml`:
+## Clima — CRU-CY 4.10
 
-| Codi WDI | Nom local | Unitat / interpretació |
-|---|---|---|
-| `SP.POP.TOTL` | `population` | Nombre de persones |
-| `NY.GDP.PCAP.CD` | `gdp_per_capita_usd` | PIB per càpita, USD corrents |
-| `SH.XPD.CHEX.GD.ZS` | `health_expenditure_pct_gdp` | Despesa sanitària, % del PIB |
-| `SH.XPD.CHEX.PC.CD` | `health_expenditure_per_capita_usd` | Despesa sanitària per càpita, USD corrents |
+El repositori inclou un processador per als fitxers mensuals CRU-CY 4.10:
 
-L'API pot retornar valors absents per a alguns països/anys. Les dades anuals s'uneixen al panell setmanal per país i any després d'aplicar un retard conservador d'un any (configurable a `configs/sources.yaml`). No s'interpolen ni s'han de descriure com a mesures setmanals.
+- Carpeta d'entrada esperada: `data/raw/cru_cy_4.10/`.
+- Script: `scripts/process_cru_cy.py`.
+- Sortida principal: `data/processed/climate_country_monthly.csv` (també intenta generar Parquet si hi ha un motor instal·lat).
+- Variables processades: `tmp`, `tmn`, `tmx`, `pre`, `dtr`, `vap`, `cld`, `wet`, `frs` i `pet`.
 
-## Clima — proveïdor pendent de concretar
-
-El TFM esmenta variables climàtiques i NOAA com a possible recurs, però el repositori original no identifica un conjunt descarregable, endpoint, producte, resolució o llicència. Per tant, el codi no tria un proveïdor per compte de l'autor.
-
-El fitxer harmonitzat opcional ha d'estar a `data/raw/climate/climate_weekly.csv` i tenir com a mínim:
-
-```text
-iso3,year,week,temperature_mean,humidity_mean
-ESP,2020,1,8.4,71.2
-```
-
-La fila anterior és **només un exemple de format**, no una observació real ni una dada recomanada per al model. Temperatura en graus Celsius, humitat relativa en percentatge i setmana/any ISO. Una sola observació per país-setmana. Documenta la font original, l'agregació espacial i temporal, unitats, cobertura, data de descàrrega, checksum i llicència.
+El processador interpreta fitxers `.per` amb valors mensuals i codis de valors absents documentats al codi. La integració posterior requereix harmonitzar noms de país i codis ISO3. Les anomalies utilitzades en el panell s'han de distingir dels valors climàtics originals; el període de referència es documenta al diccionari de dades i al codi de construcció. El clima encara no forma part del VSE/IGC actual: és una font contextual i un conjunt de predictors.
 
 ## Dades per a transfer learning
 
-El repositori no inclou sèries de grip A, grip espanyola o hantavirus. Quan estiguin disponibles, harmonitza-les al mateix esquema país-setmana i desa-les a les rutes definides a `configs/transfer.yaml`. La compatibilitat de variables, unitats i objectiu ha de ser justificada abans de transferir pesos.
+El repositori no inclou sèries de grip A ni de grip espanyola. Quan estiguin disponibles, harmonitza-les al format país-setmana i desa-les a:
+
+- `data/processed/influenza_a_weekly.csv`
+- `data/processed/spanish_flu_weekly.csv`
+
+Cada fitxer ha de contenir `iso3`, `week_start`, l'objectiu configurat i tots els predictors del conjunt indicat a `configs/weekly_model.yaml`. Configura `train_years` i `test_years` a `configs/transfer.yaml` només després de comprovar els anys presents. La transferència de pesos requereix arquitectura, noms i ordre de predictors, longitud de seqüència i dimensions de capes compatibles. Les definicions històriques de grip espanyola no són directament equivalents a les sèries modernes.
 
 ## Privacitat i versionat
 
-Les dades es mantenen fora de Git. No hi afegeixis dades personals, dades amb llicència incompatible o arxius que no es puguin redistribuir. Els fitxers de dades locals estan exclosos per `.gitignore`.
+Les dades brutes, intermèdies i processades es mantenen fora de Git. No hi afegeixis dades personals, dades amb llicència incompatible o arxius que no es puguin redistribuir. Les rutes locals estan excloses per `.gitignore`.

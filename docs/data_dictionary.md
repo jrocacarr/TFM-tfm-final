@@ -130,3 +130,14 @@ Les absències no s'interpreten com a zeros. Els imputadors s'ajusten
 només amb les dades d'entrenament. Els indicadors amb cobertura
 insuficient s'utilitzen en anàlisis complementàries o subconjunts
 justificats.
+
+## Arquitectures de deep learning
+
+Les arquitectures seqüencials disponibles al codi són:
+
+- `MLP`: perceptró multicapa aplicat a la finestra temporal aplanada.
+- `GRU`: xarxa recurrent amb unitats gated recurrent.
+- `LSTM`: xarxa recurrent amb memòria de llarg termini.
+- `Transformer`: encoder amb autoatenció i codificació posicional.
+
+Totes reben finestres país-setmana de longitud fixa i retornen una predicció escalar. La disponibilitat d'una arquitectura al codi no implica que s'hagi entrenat ni que existeixi un resultat experimental per a ella.

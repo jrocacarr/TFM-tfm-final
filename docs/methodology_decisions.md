@@ -58,7 +58,7 @@ experiments encara pendents.
 
 ## Deep learning
 
-1. Les arquitectures implementades són LSTM i Transformer.
+1. Les arquitectures profundes implementades són MLP, GRU, LSTM i Transformer.
 2. Les seqüències es construeixen per país i només amb setmanes
    consecutives.
 3. Les setmanes amb objectiu absent poden continuar formant part
@@ -82,8 +82,8 @@ experiments encara pendents.
 
 1. Els dominis objectiu previstos són grip A i grip espanyola.
 2. Es comparen entrenament des de zero, encoder congelat i
-   fine-tuning complet.
-3. L'arquitectura, els noms i l'ordre dels predictors han de coincidir.
+   fine-tuning complet per a cada arquitectura amb checkpoint font compatible.
+3. L'arquitectura, els noms i l'ordre dels predictors, la longitud de seqüència i les dimensions de capes han de coincidir.
 4. La transferència només es considera executada quan existeixen
    dades harmonitzades, checkpoints compatibles i mètriques calculades.
 5. La grip espanyola pot requerir proxies històrics parcials. No

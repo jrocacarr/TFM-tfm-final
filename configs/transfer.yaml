@@ -3,7 +3,15 @@
 
 feature_set: epidemiological
 
+architectures:
+  - mlp
+  - gru
+  - lstm
+  - transformer
+
 source_checkpoints:
+  mlp: models/deep_mlp.pt
+  gru: models/deep_gru.pt
   lstm: models/deep_lstm.pt
   transformer: models/deep_transformer.pt
 

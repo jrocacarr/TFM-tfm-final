@@ -1,4 +1,4 @@
-"""Leakage-aware weekly LSTM and Transformer experiments."""
+"""Leakage-aware weekly MLP, GRU, LSTM and Transformer experiments."""
 from __future__ import annotations
 
 import json
@@ -613,7 +613,7 @@ def run_deep_experiments(
             .replace([np.inf, -np.inf], np.nan)
         )
 
-        for architecture in ("lstm", "transformer"):
+        for architecture in ("mlp", "gru", "lstm", "transformer"):
             prefix = (
                 f"deep_{architecture}"
                 if feature_set == "epidemiological"

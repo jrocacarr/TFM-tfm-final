@@ -1,4 +1,4 @@
-"""Train weekly LSTM and Transformer models."""
+"""Train weekly MLP, GRU, LSTM and Transformer models."""
 import argparse
 import json
 

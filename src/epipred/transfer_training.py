@@ -177,7 +177,9 @@ def run_transfer_experiments() -> dict[str, Any]:
             f"test={int(test_mask.sum())}"
         )
 
-        for architecture in ("lstm", "transformer"):
+        for architecture in transfer_cfg.get(
+            "architectures", ["lstm", "transformer"]
+        ):
             checkpoint_relative = transfer_cfg[
                 "source_checkpoints"
             ][architecture]

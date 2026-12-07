@@ -54,7 +54,7 @@ def run_deep_shap():
         int(config["experiment"]["random_state"])
     )
 
-    for architecture in ("lstm", "transformer"):
+    for architecture in ("mlp", "gru", "lstm", "transformer"):
         checkpoint_path = ROOT / f"models/deep_{architecture}.pt"
         preprocessing_path = (
             ROOT / f"models/deep_{architecture}_preprocessing.joblib"
