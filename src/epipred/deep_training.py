@@ -515,6 +515,7 @@ def fit_deep_model(
 def run_deep_experiments(
     *,
     run_loro: bool = False,
+    run_temporal: bool = True,
     feature_sets: list[str] | None = None,
     config_path: str = "configs/weekly_model.yaml",
 ) -> dict[str, Any]:
@@ -588,19 +589,25 @@ def run_deep_experiments(
             "El train supera el límit de purga de l'horitzó predictiu."
         )
 
-    feature_sets = feature_sets or [
-        "epidemiological",
-        "contextual",
-    ]
+    available_feature_sets = {
+        "epidemiological": config["features"]["epidemiological"],
+        "epidemiological_contextual": (
+            config["features"]["epidemiological"]
+            + config["features"]["contextual"]
+        ),
+    }
+    
+    feature_sets = feature_sets or list(available_feature_sets)
 
     metrics_rows = []
+    loro_prediction_frames = []
     summaries = {}
 
     for feature_set in feature_sets:
-        if feature_set not in config["features"]:
+        if feature_set not in available_feature_sets:
             raise ValueError(f"Feature set desconegut: {feature_set}")
-
-        features = config["features"][feature_set]
+        
+        features = available_feature_sets[feature_set]
         missing_features = [c for c in features if c not in data.columns]
         if missing_features:
             raise ValueError(
@@ -615,39 +622,42 @@ def run_deep_experiments(
 
         for architecture in ("mlp", "gru", "lstm", "transformer"):
             prefix = (
-                f"deep_{architecture}"
+                f"deep_{architecture}_epidemiological"
                 if feature_set == "epidemiological"
-                else f"deep_{architecture}_contextual"
+                else f"deep_{architecture}_epidemiological_contextual"
             )
 
-            print(
-                f"\nEntrenant {architecture} | {feature_set} "
-                f"({len(features)} predictors)"
-            )
+            if run_temporal:
+                print(
+                    f"\nEntrenant {architecture} | {feature_set} "
+                    f"({len(features)} predictors)"
+                )
 
-            fitted = fit_deep_model(
-                data,
-                X,
-                features,
-                model_name=architecture,
-                train_mask=train_mask,
-                test_mask=test_mask,
-                target_name=target_col,
-                output_prefix=prefix,
-                learning_cfg=learning_cfg,
-                horizon_weeks=horizon,
-                random_state=int(config["experiment"]["random_state"]),
-            )
+                fitted = fit_deep_model(
+                    data,
+                    X,
+                    features,
+                    model_name=architecture,
+                    train_mask=train_mask,
+                    test_mask=test_mask,
+                    target_name=target_col,
+                    output_prefix=prefix,
+                    learning_cfg=learning_cfg,
+                    horizon_weeks=horizon,
+                    random_state=int(
+                        config["experiment"]["random_state"]
+                    ),
+                )
 
-            row = {
-                "feature_set": feature_set,
-                "model": architecture,
-                "protocol": "temporal_holdout",
-                **fitted["metrics"],
-                "best_epoch": fitted["best_epoch"],
-            }
-            metrics_rows.append(row)
-            summaries[f"{architecture}_{feature_set}"] = row
+                row = {
+                    "feature_set": feature_set,
+                    "model": architecture,
+                    "protocol": "temporal_holdout",
+                    **fitted["metrics"],
+                    "best_epoch": fitted["best_epoch"],
+                }
+                metrics_rows.append(row)
+                summaries[f"{architecture}_{feature_set}"] = row
 
             if run_loro:
                 for region, region_train, region_test in loro_splits(
@@ -687,22 +697,65 @@ def run_deep_experiments(
                         **result["metrics"],
                         "best_epoch": result["best_epoch"],
                     })
+                    loro_predictions = result["predictions"].copy()
+                    loro_predictions["who_region"] = region
+                    loro_predictions["feature_set"] = feature_set
+                    loro_predictions["model"] = architecture
+                    loro_predictions["protocol"] = "loro"
+                    loro_predictions["held_out_region"] = region
 
-    metrics_frame = pd.DataFrame(metrics_rows)
+                    loro_prediction_frames.append(loro_predictions)
+
+        metrics_frame = pd.DataFrame(metrics_rows)
     metrics_dir = ROOT / "results/metrics"
     metrics_dir.mkdir(parents=True, exist_ok=True)
 
+    # No sobrescribir las métricas completas si solo ejecutamos LORO
+    metrics_filename = (
+        "deep_metrics.csv"
+        if run_temporal
+        else "deep_loro_metrics.csv"
+    )
+
     metrics_frame.to_csv(
-        metrics_dir / "deep_metrics.csv",
+        metrics_dir / metrics_filename,
         index=False,
     )
-    (metrics_dir / "deep_metrics.json").write_text(
-        json.dumps(summaries, indent=2, ensure_ascii=False, default=str),
-        encoding="utf-8",
-    )
+
+    if run_temporal:
+        (metrics_dir / "deep_metrics.json").write_text(
+            json.dumps(
+                summaries,
+                indent=2,
+                ensure_ascii=False,
+                default=str,
+            ),
+            encoding="utf-8",
+        )
+
+    if loro_prediction_frames:
+        loro_predictions = pd.concat(
+            loro_prediction_frames,
+            ignore_index=True,
+        )
+
+        loro_predictions.to_csv(
+            metrics_dir / "deep_loro_predictions.csv",
+            index=False,
+        )
+
+        print(
+            "\nPredicciones LORO guardadas:",
+            len(loro_predictions),
+        )
 
     print("\nRESULTATS DEEP LEARNING")
     print(metrics_frame.round(4).to_string(index=False))
+
+    return {
+        "summary": summaries,
+        "all_metrics": metrics_rows,
+    }
 
     return {
         "summary": summaries,

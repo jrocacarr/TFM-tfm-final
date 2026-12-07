@@ -17,7 +17,7 @@ def main():
         nargs="+",
         choices=[
             "epidemiological",
-            "contextual",
+            "epidemiological_contextual",
         ],
         default=None,
         help="Conjunts de predictors que s'han d'entrenar.",
