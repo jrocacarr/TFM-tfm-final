@@ -46,8 +46,8 @@ WHO_HOSP_CANDIDATES = [
 ]
 WB_DIR = RAW / "rebuild_v1" / "world_bank"
 WB_METADATA_CANDIDATES = [
-    RAW / "world_bank" / "world_bank_country_metadata.csv",
     RAW / "rebuild_v1" / "world_bank" / "world_bank_country_metadata.csv",
+    RAW / "world_bank" / "world_bank_country_metadata.csv",
 ]
 JMP_DIR = RAW / "rebuild_v1" / "jmp"
 CRU_DIR = RAW / "cru_cy_4.10"  # còpia completa, inclòs Ascension.tmn.per
@@ -142,6 +142,10 @@ def load_country_metadata():
     aliases = {
         "russia": "RUS", "south korea": "KOR", "north korea": "PRK",
         "iran": "IRN", "syria": "SYR", "vietnam": "VNM",
+        "central african rep": "CAF",
+        "dr congo": "COD",
+        "bosnia-herzegovinia": "BIH",
+        "cape verde isl": "CPV",
         "bolivia": "BOL", "tanzania": "TZA", "venezuela": "VEN",
         "laos": "LAO", "moldova": "MDA", "brunei": "BRN",
         "cape verde": "CPV", "swaziland": "SWZ", "micronesia": "FSM",
@@ -208,20 +212,63 @@ def robust_normalize(series: pd.Series, reference_mask: pd.Series, higher_is_mor
 # ---------------------------------------------------------------------
 def read_and_score_who(path: Path):
     df = pd.read_csv(path, low_memory=False)
-    required = {"Date_reported", "Country_code", "Country", "WHO_region", "New_cases", "New_deaths"}
+
+    required = {
+        "Date_reported",
+        "Country_code",
+        "Country",
+        "WHO_region",
+        "New_cases",
+        "New_deaths",
+        "Cumulative_cases",
+        "Cumulative_deaths",
+    }
     missing = required - set(df.columns)
     if missing:
-        raise ValueError(f"A {path.name} falten columnes: {sorted(missing)}")
-    df["Date_reported"] = pd.to_datetime(df["Date_reported"], errors="coerce")
-    df["iso3"] = df["Country_code"].map(map_iso2)
-    df["New_cases"] = pd.to_numeric(df["New_cases"], errors="coerce")
-    df["New_deaths"] = pd.to_numeric(df["New_deaths"], errors="coerce")
-    valid = df.dropna(subset=["Date_reported", "iso3"]).copy()
-    key_duplicates = int(valid.duplicated(["iso3", "Date_reported"]).sum())
-    # Puntuació: més files harmonitzades, menys absència i menys duplicats.
-    missing_rate = float(valid[["New_cases", "New_deaths"]].isna().mean().mean())
+        raise ValueError(
+            f"A {path.name} falten columnes: {sorted(missing)}"
+        )
+
+    df["Date_reported"] = pd.to_datetime(
+        df["Date_reported"], errors="coerce"
+    )
+
+    # Primer s'utilitza el codi ISO2; si falta o no es reconeix,
+    # s'intenta harmonitzar el nom del país.
+    iso3_from_code = df["Country_code"].map(map_iso2)
+    iso3_from_name = df["Country"].map(map_country_name)
+    df["iso3"] = iso3_from_code.fillna(iso3_from_name)
+
+    df["New_cases"] = pd.to_numeric(
+        df["New_cases"], errors="coerce"
+    )
+    df["New_deaths"] = pd.to_numeric(
+        df["New_deaths"], errors="coerce"
+    )
+
+    valid = df.dropna(
+        subset=["Date_reported", "iso3"]
+    ).copy()
+
+    key_duplicates = int(
+        valid.duplicated(["iso3", "Date_reported"]).sum()
+    )
+
+    missing_rate = float(
+        valid[["New_cases", "New_deaths"]].isna().mean().mean()
+    )
+
     latest_date = valid["Date_reported"].max()
-score = (latest_date, len(valid), -missing_rate, -key_duplicates)
+
+    # Prioritza la data més recent; després, més registres,
+    # menys absència i menys duplicats.
+    score = (
+        latest_date,
+        len(valid),
+        -missing_rate,
+        -key_duplicates,
+    )
+
     return df, valid, score, key_duplicates, missing_rate
 
 
