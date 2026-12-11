@@ -33,7 +33,7 @@ if not (ROOT / "data" / "raw").exists():
 
 DATA = ROOT / "data"
 RAW = DATA / "raw"
-OUTPUT = DATA / "dataset_epidemiologic.csv"
+OUTPUT = DATA / "dataset_epidemiologic_v2.csv"
 
 # Es prefereix la còpia rebuild_v1 per a la font WHO si té millor cobertura.
 WHO_COVID_CANDIDATES = [
@@ -52,7 +52,7 @@ WB_METADATA_CANDIDATES = [
 JMP_DIR = RAW / "rebuild_v1" / "jmp"
 CRU_DIR = RAW / "cru_cy_4.10"  # còpia completa, inclòs Ascension.tmn.per
 
-MIN_VALID_DAYS_PER_WEEK = 5
+MIN_VALID_OBSERVATIONS_PER_WEEK = 1
 ANNUAL_RELEASE_LAG_YEARS = 2
 CLIMATE_LAG_MONTHS = 1
 REFERENCE_START = 2020
@@ -220,7 +220,8 @@ def read_and_score_who(path: Path):
     key_duplicates = int(valid.duplicated(["iso3", "Date_reported"]).sum())
     # Puntuació: més files harmonitzades, menys absència i menys duplicats.
     missing_rate = float(valid[["New_cases", "New_deaths"]].isna().mean().mean())
-    score = (-missing_rate, len(valid), -key_duplicates)
+    latest_date = valid["Date_reported"].max()
+score = (latest_date, len(valid), -missing_rate, -key_duplicates)
     return df, valid, score, key_duplicates, missing_rate
 
 
@@ -260,10 +261,10 @@ who_weekly = (
        .agg(
            country=("Country", latest_non_missing),
            who_region=("WHO_region", latest_non_missing),
-           who_new_cases=("New_cases", lambda x: x.sum(min_count=MIN_VALID_DAYS_PER_WEEK)),
-           who_new_deaths=("New_deaths", lambda x: x.sum(min_count=MIN_VALID_DAYS_PER_WEEK)),
-           who_cases_valid_days=("New_cases", "count"),
-           who_deaths_valid_days=("New_deaths", "count"),
+           who_new_cases=("New_cases", lambda x: x.sum(min_count=MIN_VALID_OBSERVATIONS_PER_WEEK)),
+           who_new_deaths=("New_deaths", lambda x: x.sum(min_count=MIN_VALID_OBSERVATIONS_PER_WEEK)),
+           who_cases_valid_observations=("New_cases", "count"),
+           who_deaths_valid_observations=("New_deaths", "count"),
            who_cumulative_cases=("Cumulative_cases", latest_non_missing),
            who_cumulative_deaths=("Cumulative_deaths", latest_non_missing),
        )
@@ -478,9 +479,17 @@ panel["log_cases_per_million"] = np.log1p(panel["who_cases_per_million"])
 panel["log_deaths_per_million"] = np.log1p(panel["who_deaths_per_million"])
 
 reference_mask = panel["iso_year"].between(REFERENCE_START, REFERENCE_END)
-panel["ies_transmissibility_component"] = robust_normalize(panel["log_cases_per_million"], reference_mask)
-panel["ies_mortality_component"] = robust_normalize(panel["log_deaths_per_million"], reference_mask)
-panel["ies"] = 0.5 * panel["ies_transmissibility_component"] + 0.5 * panel["ies_mortality_component"]
+panel["ies_incidence_component"] = robust_normalize(
+    panel["log_cases_per_million"], reference_mask
+)
+panel["ies_mortality_component"] = robust_normalize(
+    panel["log_deaths_per_million"], reference_mask
+)
+
+panel["ies"] = (
+    0.5 * panel["ies_incidence_component"]
+    + 0.5 * panel["ies_mortality_component"]
+)
 
 # VSE descriptiu: demografia, nivell econòmic invers i serveis bàsics inversos.
 panel["vse_age65_component"] = robust_normalize(panel["population_65_plus_pct"], reference_mask)
