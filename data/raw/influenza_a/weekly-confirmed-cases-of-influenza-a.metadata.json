@@ -1,0 +1,29 @@
+{
+  "chart": {
+    "title": "Weekly confirmed cases of influenza A",
+    "subtitle": "This includes confirmed cases of all strains of influenza A virus. Only a fraction of potential cases of influenza are tested by labs to confirm whether they have influenza and to identify their strain. The level of testing may vary between countries and over time.",
+    "citation": "World Health Organization (2023)",
+    "originalChartUrl": "https://ourworldindata.org/grapher/influenza?confirmed_cases_or_symptoms=confirmed_cases&csvType=full&interval=weekly&metric=all_influenza_a&surveillance_type=all_types&useColumnShortNames=false&v=1&utm_source=chatgpt.com",
+    "selection": [
+      "Northern Hemisphere",
+      "Southern Hemisphere"
+    ]
+  },
+  "columns": {
+    "inf_acombined": {
+      "titleShort": "Influenza A - All types of surveillance",
+      "titleLong": "Influenza A - All types of surveillance",
+      "unit": "confirmed cases",
+      "timespan": "",
+      "type": "Integer",
+      "owidVariableId": 1025139,
+      "shortName": "inf_acombined",
+      "lastUpdated": "2026-12-08",
+      "citationShort": "World Health Organization (2023) – processed by Our World in Data",
+      "citationLong": "World Health Organization (2023) – processed by Our World in Data. “Influenza A - All types of surveillance – WHO” [dataset]. World Health Organization, “FluNet” [original data].",
+      "fullMetadata": "https://api.ourworldindata.org/v1/indicators/1025139.metadata.json"
+    }
+  },
+  "dateDownloaded": "2026-12-08",
+  "activeFilters": {}
+}

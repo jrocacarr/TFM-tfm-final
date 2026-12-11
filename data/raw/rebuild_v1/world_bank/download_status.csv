@@ -1,0 +1,13 @@
+﻿variable,code,status
+population_total,SP.POP.TOTL,DESCARREGAT
+population_65_plus_pct,SP.POP.65UP.TO.ZS,DESCARREGAT
+gdp_per_capita_ppp,NY.GDP.PCAP.PP.KD,DESCARREGAT
+gdp_growth_pct,NY.GDP.MKTP.KD.ZG,DESCARREGAT
+health_expenditure_pct_gdp,SH.XPD.CHEX.GD.ZS,DESCARREGAT
+physicians_per_1000,SH.MED.PHYS.ZS,DESCARREGAT
+hospital_beds,SH.MED.BEDS.ZS,DESCARREGAT
+nurses_midwives_per_1000,SH.MED.NUMW.P3,DESCARREGAT
+unemployment_pct,SL.UEM.TOTL.ZS,DESCARREGAT
+population_density,EN.POP.DNST,DESCARREGAT
+urban_population_pct,SP.URB.TOTL.IN.ZS,DESCARREGAT
+life_expectancy,SP.DYN.LE00.IN,DESCARREGAT
