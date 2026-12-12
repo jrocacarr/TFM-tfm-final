@@ -190,24 +190,6 @@ def map_country_name(value):
         return None
     return NAME_TO_ISO3.get(str(value).strip().casefold())
 
-# ============================================================
-# DIAGNÒSTIC: VALIDACIÓ DEL MAPPING CRU-CY
-# ============================================================
-
-print("\n========== VALIDACIÓ MAPPING CRU-CY ==========")
-
-print("Nombre de codis ISO3 acceptats:", len(VALID_ISO3))
-
-for country in ["USA", "Namibia", "United States", "United States of America"]:
-    mapped = map_country_name(country)
-
-    print(f"\nPaís: {country}")
-    print("Codi retornat:", mapped)
-    print("Codi inclòs a VALID_ISO3:", mapped in VALID_ISO3 if mapped else False)
-
-print("\nUSA inclòs a VALID_ISO3:", "USA" in VALID_ISO3)
-print("NAM inclòs a VALID_ISO3:", "NAM" in VALID_ISO3)
-
 def iso_week_start(series: pd.Series) -> pd.Series:
     dates = pd.to_datetime(series, errors="coerce")
     return dates.dt.to_period("W-SUN").dt.start_time
@@ -516,42 +498,6 @@ for path in cru_files:
                     record[variable] = value
     except Exception as exc:
         raise RuntimeError(f"Error llegint {path.name}: {exc}") from exc
-
-# ============================================================
-# DIAGNÒSTIC TEMPORAL: COMPROVAR LA LECTURA DE CRU-CY
-# ============================================================
-
-print("\n========== DIAGNÒSTIC CRU-CY ==========")
-
-for country in ["USA", "NAM"]:
-    country_records = {
-        key: values
-        for key, values in climate_records.items()
-        if key[0] == country
-    }
-
-    print(f"\nPAÍS: {country}")
-    print("Mesos llegits:", len(country_records))
-
-    if country_records:
-        climate_test = pd.DataFrame(
-            list(country_records.values())
-        )
-
-        print("Variables trobades:", sorted(climate_test.columns))
-        print("Valors no absents per variable:")
-        print(climate_test.notna().sum())
-
-        print("Primer mes:", min(k[1] for k in country_records))
-        print("Últim mes:", max(k[1] for k in country_records))
-    else:
-        print("ERROR: cap registre climàtic llegit per aquest país.")
-
-print("\nNombre de països llegits:", len(set(k[0] for k in climate_records)))
-print("Països CRU no harmonitzats:", sorted(cru_unmapped))
-
-# Aturem l'execució aquí per no regenerar el dataset.
-raise SystemExit("Diagnòstic completat. No s'ha escrit cap dataset.")
 
 if not climate_records:
     raise RuntimeError("No s'ha pogut llegir cap fitxer CRU-CY. Revisa l'estructura dels .per.")
