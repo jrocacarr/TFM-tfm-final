@@ -578,1107 +578,593 @@ Pel que fa a la transmissibilitat, ens referim a dades com el nombre reproductiu
 
 Aquesta no és una definició absoluta ni molt menys exhaustiva, sino una definició que serveix a nivell pràctic, i per tant la definició consisteix en detallar el conjunt de mesures que es facin per a ésser usades com a variables objectius en els models que es desenvolupin.
 
-\chapter{Materials i Mètodes}
+% CAPÍTOL 3 REVISAT — substituir el capítol Materials i Mètodes actual.
+% El contingut de modelatge i transfer learning s'ha de mantenir al capítol 4.
+
+\chapter{Materials i mètodes}
 \label{cap:materials_metodes}
 
-\section{Introducció al disseny de la solució}
+\section{Introducció}
 \label{sec:introduccio_disseny}
 
-Per a la realització d'aquest Treball de Fi de Màster, tenint en compte tot lo anterior, es pren com a premissa central que el concepte de gravetat d'un brot epidèmic, com ja s'avançà al final del capítol anterior, no es pot explicar a partir d'una única font de dades ni amb únic model, i per tant cal considerar un model heterogeni en quant a fonts de dades, d'origen climàtic, socioeconòmic i sanitari. També cal que aquest concepte de gravetat permeti tractar brots epidèmics en escenaris on no hi ha moltes dades, i que es pugui validar de manera temporal i geogràfica per demostrar que és un concepte generalitzable. Com ja s'ha avançat prèviament, la metodologia a seguir escollida per a la seva realització és la metodologia CRISP-DM (\emph{Cross Industry Standard Process for Data Mining}), del qual breument esmento les seves fases: Comprensió del negoci, comprensió de les dades, preparació de les dades, modelatge, avaluació i desplegament. L'objectiu principal d'aquest capítol és cobrir les 4 primeres fases d'aquesta metodologia, deixant les altres 2 (avaluació i desplegament) pels següents 3 capítols.
+Aquest capítol descriu la construcció del conjunt de dades emprat en els experiments del TFM. D'acord amb l'estat de l'art, la gravetat epidemiològica no es pot caracteritzar amb una sola dimensió. Per això s'integren informació sanitària, socioeconòmica i climàtica, amb una observació definida per país i setmana epidemiològica.
 
-En la pràctica, l'implementació d'aquesta metodologia s'organitza en cinc blocs que es detallen al llarg del present capítol: 
-
-\begin{enumerate}
-	\item La preparació de les dades, que proceideixen de fonts heterogènies.
-	\item El preprocessament de les dades i l'enginyeria de característiques d'aquestes (i.e., la modificació o creació de dades noves)
-	\item El modelatge mitjançant algoritmes baseline i arquitectures avançades.
-	\item L'avaluació mitjançant la validació clàssica i després temporal i geogràfica.
-	\item Interpretabilitat mitjançant SHAP principalment.
-\end{enumerate}
-
-Cadascun d'aquests blocs s'ha dissenyat tenint en compte tres requisits que es desprenen dels objectius del treball: la robustesa davant l'escassetat de dades, la interpretabilitat dels resultats i la capacitat de generalització més enllà de les condicions específiques del conjunt d'entrenament. Tot això ve resumit mitjançant el següent ``diagrama de flux``:
-
-\begin{figure}[!htbp]
-  \centering
-  \begin{tikzpicture}[
-    node distance=7mm,
-    source/.style={draw=gray!65,fill=gray!10,rounded corners,minimum width=3.0cm,minimum height=8mm,font=\small,align=center},
-    block/.style={draw=blue!60!black,fill=blue!8,rounded corners,minimum width=8.5cm,minimum height=9mm,font=\small,align=center},
-    arrow/.style={-{Stealth[length=2mm]},thick,draw=gray!70}]
-    \node[source] (who) {OMS\\Dades epidemiològiques};
-    \node[source,right=5mm of who] (wdi) {World Bank\\Indicadors socioeconòmics};
-    \node[source,right=5mm of wdi] (climate) {Font climàtica\\CSV harmonitzat};
-    \node[block,below=12mm of wdi] (ingest) {1. Preparació de les dades};
-    \node[block,below=of ingest] (prep) {2. Preprocessament i enginyeria de característiques};
-    \node[block,below=of prep] (model) {3. Modelatge: Random Forest, XGBoost, LSTM i Transformer};
-    \node[block,below=of model] (eval) {4. Avaluació: validació temporal, CV i LORO};
-    \node[block,below=of eval] (xai) {5. Interpretabilitat: SHAP i anàlisi de transferència};
-    \node[draw=green!45!black,fill=green!7,rounded corners,below=of xai,minimum width=8.5cm,minimum height=9mm,font=\small,align=center] (out) {Prediccions, mètriques, incertesa i explicacions};
-    \draw[arrow] (who.south) -- ++(0,-4mm) -| (ingest.north);
-    \draw[arrow] (wdi.south) -- (ingest.north);
-    \draw[arrow] (climate.south) -- ++(0,-4mm) -| (ingest.north);
-    \draw[arrow] (ingest) -- (prep);
-    \draw[arrow] (prep) -- (model);
-    \draw[arrow] (model) -- (eval);
-    \draw[arrow] (eval) -- (xai);
-    \draw[arrow] (xai) -- (out);
-  \end{tikzpicture}
-  \caption{Diagrama de blocs de l'arquitectura general de la solució, amb els cinc blocs funcionals i el flux de dades entre ells.}
-  \label{fig:arquitectura_general}
+La preparació segueix tres etapes consecutives: (1) integració de fonts heterogènies, (2) preprocessament i enginyeria de variables i (3) anàlisi exploratòria de dades (EDA). Les operacions intermèdies es realitzen durant el procés de construcció. El resultat consolidat és un únic fitxer, \texttt{data/dataset\_epidemiologic.csv}, amb una fila per país i setmana. Els fitxers originals es conserven a \texttt{data/raw/} i no es consideren conjunts de dades finals alternatius.
+	
+	\begin{figure}[!htbp]
+		\centering
+		\begin{tikzpicture}[
+		node distance=8mm,
+		src/.style={draw=gray!65,fill=gray!10,rounded corners,minimum width=3.0cm,minimum height=9mm,align=center,font=\small},
+		proc/.style={draw=blue!60!black,fill=blue!7,rounded corners,minimum width=10.4cm,minimum height=10mm,align=center,font=\small},
+		out/.style={draw=green!45!black,fill=green!7,rounded corners,minimum width=10.4cm,minimum height=10mm,align=center,font=\small},
+		arr/.style={-{Stealth[length=2mm]},thick,draw=gray!70}
+		]
+		\node[src] (who) {OMS\\COVID-19 i indicadors clínics};
+		\node[src,right=4mm of who] (wb) {World Bank\\indicadors anuals};
+		\node[src,right=4mm of wb] (cru) {CRU-CY 4.10\\clima mensual};
+		\node[src,below=4mm of wb] (jmp) {WHO/UNICEF JMP\\aigua i sanejament};
+		\node[proc,below=12mm of jmp] (s1) {ETAPA 1. Integració: harmonització de codis, dates, granularitats i claus país-setmana};
+		\node[proc,below=of s1] (s2) {ETAPA 2. Preprocessament: validació, valors absents, taxes, retards i índex epidemiològic};
+		\node[proc,below=of s2] (s3) {ETAPA 3. EDA: cobertura, distribucions, evolució temporal i comparació geogràfica};
+		\node[out,below=of s3] (final) {Un únic conjunt de dades: \texttt{data/dataset\_epidemiologic.csv}};
+		\draw[arr] (who.south) -- ++(0,-5mm) -| (s1.north);
+		\draw[arr] (wb.south) -- (s1.north);
+		\draw[arr] (cru.south) -- ++(0,-5mm) -| (s1.north);
+		\draw[arr] (jmp.south) -- (s1.north);
+		\draw[arr] (s1) -- (s2);
+	\draw[arr] (s2) -- (s3);
+	\draw[arr] (s3) -- (final);
+	\end{tikzpicture}
+\caption{Etapes de construcció del conjunt de dades únic.}
+\label{fig:dataset_pipeline}
 \end{figure}
 
-Dintre de tot el procés hi ha certes decisions de disseny que són fonamentals, com la separació entre dades d'entrenament i les de validació. Per a realitzar aquesta separació es tenen en compte aspectes tant temporals (entrenament temporal mitjançant dades d'anys anteriors) com geogràfics (entrenament amb determinades regions del món, de les quals tenim més dades, i validació amb unes altres). La raó per la qual es fa així és per evitar l'anomenat \emph{data leakage}, que en aquest cas consisteix en el perill que el model aprengui patrons del futur que desconeix o de regions que a priori no hauria de conèixer, i per tant podem saber més sobre la seva capacitat real de generalització i de forma més objectiva.
+\section{Etapa 1: integració de fonts heterogènies}
+\label{sec:integracio_fonts}
 
-\section{Fonts de dades i variables}
-\label{sec:fonts_dades}
+\subsection{Criteris d'integració}
 
-La construcció del conjunt de dades d'aquest TFM es basa en tres fonts primàries d'informació pública i oberta. La combinació de les tres fonts permet construir una matriu de dades on cada fila correspon a una observació d'un país en una setmana epidemiològica concreta, i cada columna correspon a una variable sanitària, socioeconòmica o climàtica. A la taula \ref{tab:resum_fonts} es presenta un resum de les fonts, les variables seleccionades i les seves característiques principals.
+La unitat d'anàlisi escollida és el país-setmana, identificat per la clau composta \texttt{(iso3, week\_start)}. Aquesta granularitat conserva la dinàmica temporal de l'epidèmia i permet incorporar indicadors anuals i mensuals sense tractar-los com si fossin observacions setmanals independents.
 
-\subsection{Dades sanitàries de l'Organització Mundial de la Salut}
+La integració no es basa en exigir que tots els països tinguin totes les fonts. Es conserva la unió de països amb codi ISO3 vàlid i s'incorporen valors absents quan una font no té cobertura. Aquesta decisió evita eliminar països sencers per la manca d'un indicador complementari. Les absències es descriuen posteriorment i no s'interpreten com a zeros.
+	
+	\begin{table}[!htbp]
+	\centering
+	\small
+	\caption{Clau i granularitat del conjunt de dades integrat.}
+		\label{tab:integracio_clau}
+		\begin{tabular}{@{}p{3.1cm}p{4.0cm}p{6.0cm}@{}}
+		\toprule
+		\textbf{Element} & \textbf{Definició} & \textbf{Justificació} \\
+		\midrule
+		Unitat d'anàlisi & País-setmana & Permet estudiar l'evolució epidemiològica sense barrejar països.\\
+		Clau geogràfica & Codi ISO 3166-1 alpha-3 & Identificador comú entre fonts; els codis no resolts es documenten.\\
+		Clau temporal & Dilluns de la setmana ISO & Facilita l'ordenació cronològica i l'alineació de setmanes.\\
+		Granularitat final & Setmanal & Les fonts anuals i mensuals s'incorporen com a context, no com a noves observacions independents.\\
+	Fitxer final & \texttt{data/dataset\_epidemiologic.csv} & Un únic artefacte consolidat per als experiments principals.\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Fonts sanitàries de l'Organització Mundial de la Salut}
 \label{subsec:dades_oms}
 
-La font principal de dades sanitàries és el portal de dades obertes de l'Organització Mundial de la Salut (OMS), concretament el \emph{WHO COVID-19 Dashboard} i les bases de dades de vigilància global. Aquesta font proporciona sèries temporals de casos confirmats, morts i indicadors derivats, amb una granularitat geogràfica a nivell de país (codis ISO3) i una granularitat temporal diària o setmanal, segons el període i el país. Les variables que s'extreuen d'aquesta font són el nombre de casos nous, el nombre acumulat de casos, el nombre de morts noves, el nombre acumulat de morts, la regió OMS a la qual pertany el país (Europa, Amèrica, Àfrica, Àsia Sud-oriental, Mediterrani Oriental o Pacífic Occidental) i el codi ISO3 del país.
+La font epidemiològica principal d'aquesta versió és el conjunt \emph{WHO COVID-19 Global Data}. Inclou casos nous, casos acumulats, defuncions noves, defuncions acumulades, data de notificació, país i regió OMS. Els codis de país d'aquest fitxer són majoritàriament ISO2 i, per tant, es transformen a ISO3 mitjançant una taula de correspondències. Els codis que no es poden resoldre no s'assignen per aproximació: es mantenen en un registre d'incidències i queden fora de la integració principal.
 
-La cobertura d'aquesta font és global, però no uniforme. Els països amb sistemes de notificació més robustos, generalment els d'ingressos alts, tenen sèries més completes i consistents, mentre que els països d'ingressos baixos o mitjans presenten buits significatius, especialment en els primers mesos de la pandèmia. A més, al llarg del temps hi ha hagut canvis en la definició de cas i en les pràctiques de notificació, cosa que introdueix una font de no-estacionarietat que cal tenir en compte tant al preprocessament com a la interpretació dels resultats. El període d'estudi comprèn des de l'1 de gener de 2020 fins a l'última data disponible al portal, que en el moment de redactar aquesta memòria és el 31 de desembre de 2024.
+Les dades diàries s'agreguen a setmana ISO. Els casos i les defuncions noves es tracten com a fluxos i s'agreguen mitjançant la suma dels valors vàlids. La suma setmanal només es considera vàlida quan hi ha almenys cinc dies observats dels set; així s'admeten fins a dos dies sense notificació, però s'evita calcular totals a partir d'una fracció massa petita de la setmana. També es conserva el nombre de dies amb observació per identificar setmanes parcials. Els acumulats són estocs i, per tant, se'n conserva l'últim valor disponible de la setmana. Les correccions retrospectivament negatives no es truncaran a zero: es convertiran en absències per a la variable afectada i quedaran comptabilitzades en el registre de qualitat.
 
-\subsection{Dades socioeconòmiques del Banc Mundial}
+La font complementària \emph{WHO COVID-19 Global Hospitalization and ICU Data} aporta hospitalitzacions i ingressos a UCI en finestres mòbils de set i vint-i-vuit dies. Com que aquestes columnes ja representen períodes mòbils, no se sumen entre dies. Se'n conserva l'última observació no absent de cada setmana, evitant comptar repetidament finestres solapades.
+	
+	\begin{table}[!htbp]
+	\centering
+	\small
+	\caption{Auditoria inicial de les fonts sanitàries OMS.}
+		\label{tab:auditoria_who}
+		\begin{tabular}{@{}p{4.1cm}r r p{4.0cm}@{}}
+		\toprule
+		\textbf{Font / variable} & \textbf{Registres} & \textbf{Països harmonitzats} & \textbf{Absència observada} \\
+		\midrule
+		WHO COVID-19 Global Data & 86.400 & 213 & Casos: 38,0\%; defuncions: 56,0\%.\\
+		WHO hospitalitzacions 7 dies & 86.400 & Codis ISO3 i territoris especials & 76,8\%.\\
+	WHO ingressos UCI 7 dies & 86.400 & Codis ISO3 i territoris especials & 84,6\%.\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+La taula mostra que la cobertura sanitària no és uniforme. Per això, les variables clíniques s'incorporen com a predictors contextuals opcionals i no com a requisit per conservar una fila del conjunt principal. Tampoc s'imputen a zero quan no hi ha notificació.
+
+\subsection{Indicadors socioeconòmics del World Bank}
 \label{subsec:dades_worldbank}
 
-La segona font de dades és el conjunt d'indicadors \emph{World Development Indicators} (WDI) del Banc Mundial, que proporciona sèries anuals d'indicadors socioeconòmics per a la pràctica totalitat de països del món. Les variables seleccionades per a aquest TFM cobreixen les dimensions de riquesa, inversió en salut, capacitat hospitalària, estructura demogràfica i obertura comercial, que la literatura ha identificat com a predictors rellevants de la gravetat de les pandèmies. Concretament, s'utilitzen el PIB per càpita en paritat de poder adquisitiu (codi WDI \texttt{NY.GDP.PCAP.PP.KD}), la despesa sanitària com a percentatge del PIB (\texttt{SH.XPD.CHEX.GD.ZS}), la despesa sanitària per càpita en paritat de poder adquisitiu (\texttt{SH.XPD.CHEX.PP.CD}), el nombre de llits hospitalaris per cada mil habitants (\texttt{SH.MED.BEDS.ZS}), la població total (\texttt{SP.POP.TOTL}), la densitat de població (\texttt{EN.POP.DNST}), el percentatge de població de més de 65 anys (\texttt{SP.POP.65UP.TO.ZS}) i l'obertura comercial com a suma d'importacions i exportacions sobre el PIB (\texttt{NE.TRD.GNFS.ZS}).
+S'utilitzen els indicadors anuals WDI disponibles a la descàrrega validada: PIB per càpita en paritat de poder adquisitiu, creixement del PIB, despesa sanitària sobre el PIB, llits hospitalaris, esperança de vida, personal d'infermeria i llevadoria, metges, població de 65 anys o més, densitat de població, població total, atur i població urbana.
 
-Aquestes variables tenen una granularitat anual i una cobertura global, però presenten dos reptes importants. El primer és el retard en la publicació: els indicadors d'un any determinat sovint no estan disponibles fins un o dos anys després, cosa que obliga a fer servir el valor més recent disponible o a imputar-lo. El segon és la presència de valors faltants en països de baixos ingressos, especialment per a indicadors com els llits hospitalaris o la despesa sanitària per càpita. Aquests valors es tracten al preprocessament mitjançant tècniques d'imputació múltiple, tal com es descriu a la secció \ref{sec:preprocessament}.
+Abans de fusionar-los s'eliminen les agregacions regionals i altres codis que no representen països. La clau \texttt{(iso3, year)} ha de ser única per indicador. Els duplicats detectats en l'auditoria no s'eliminen arbitràriament: primer es filtren els codis no-país i, si encara hi ha més d'un valor per clau, el procés s'atura per inspeccionar-ne l'origen.
 
-\subsection{Dades climàtiques de la NOAA}
-\label{subsec:dades_noaa}
-
-La tercera font de dades és la \emph{National Oceanic and Atmospheric Administration} (NOAA) dels Estats Units, que proporciona dades meteorològiques globals a través del \emph{Integrated Surface Database} (ISD) i del \emph{Global Summary of the Day} (GSOD). Aquestes bases de dades contenen registres diaris o horaris de temperatura, humitat relativa, precipitació, velocitat del vent i punt de rosada, obtinguts de milers d'estacions meteorològiques distribuïdes arreu del món. Les variables que s'extreuen són la temperatura mitjana diària en graus Celsius, la humitat relativa mitjana en percentatge, la precipitació acumulada en mil·límetres, la velocitat mitjana del vent en metres per segon i el punt de rosada en graus Celsius.
-
-La cobertura d'aquesta font és global però molt desigual. Les estacions es concentren en zones poblades i desenvolupades, mentre que les àrees remotes, els deserts, les regions polars i molts països de baixos ingressos tenen una cobertura escassa o nul·la. Per fer front a aquesta limitació, el procés d'integració selecciona per a cada país les estacions més properes a la capital o als principals centres de població, i quan hi ha diverses estacions disponibles es calcula una mitjana ponderada per la població o per la proximitat. Quan un país no té cap estació propera, s'imputa el valor mitjà de la regió climàtica corresponent, seguint la classificació de Köppen-Geiger.
-
-\subsection{Integració de les tres fonts}
-\label{subsec:integracio_fonts}
-
-La integració de les tres fonts es fa a nivell de país i de setmana. El procés té tres etapes. La primera és l'agregació temporal: les dades de l'OMS, que poden ser diàries o setmanals segons el país, s'agreguen a setmanes epidemiològiques estàndard; les dades del Banc Mundial, que són anuals, s'assignen a cada setmana de l'any corresponent; i les dades de la NOAA, que són diàries, s'agreguen a setmanes calculant la mitjana per a la temperatura, la humitat, la velocitat del vent i el punt de rosada, i la suma per a la precipitació. La segona etapa és l'agregació geogràfica: les estacions meteorològiques s'assignen al país corresponent mitjançant el codi ISO3, i quan hi ha diverses estacions per país es calcula una mitjana ponderada. La tercera etapa és la unificació de claus: totes les taules es fusionen sobre la clau composta formada pel codi ISO3 del país, l'any epidemiològic i la setmana epidemiològica, generant una matriu de dades de dimensió \(N \times (p_s + p_{se} + p_c)\), on \(N\) és el nombre d'observacions país-setmana i \(p_s\), \(p_{se}\) i \(p_c\) són el nombre de variables sanitàries, socioeconòmiques i climàtiques, respectivament. El resultat és un \texttt{DataFrame} unificat que alimenta els blocs següents del pipeline.
-
-\begin{table}[!htbp]
+Els indicadors anuals s'incorporen amb un retard de dos anys respecte de la setmana de predicció. Això és una aproximació conservadora a la disponibilitat efectiva de les estadístiques i redueix el risc d'utilitzar informació que encara no s'hauria publicat en el moment de predicció. No s'interpolen anys intermedis ni s'utilitzen valors futurs.
+	
+	\begin{table}[!htbp]
 	\centering
 	\small
-	\caption{Resum de les fonts de dades, les variables seleccionades i les seves característiques principals.}
-	\label{tab:resum_fonts}
-	\begin{tabular}{|p{2.2cm}|p{4.2cm}|p{1.5cm}|p{2.2cm}|p{2.8cm}|}
-		\hline
-		\textbf{Dimensió} & \textbf{Variable} & \textbf{Font} & \textbf{Granularitat} & \textbf{Cobertura} \\
-		\hline
-		Sanitària & Casos nous i acumulats & OMS & Diària/setmanal & Global, amb buits \\
-		\hline
-		Sanitària & Morts noves i acumulades & OMS & Diària/setmanal & Global, amb buits \\
-		\hline
-		Socioeconòmica & PIB per càpita (PPP) & Banc Mundial & Anual & Global \\
-		\hline
-		Socioeconòmica & Despesa sanitària (\% PIB) & Banc Mundial & Anual & Global, amb buits \\
-		\hline
-		Socioeconòmica & Llits hospitalaris & Banc Mundial & Anual & Global, amb buits \\
-		\hline
-		Socioeconòmica & Població total i densitat & Banc Mundial & Anual & Global \\
-		\hline
-		Socioeconòmica & Població > 65 anys & Banc Mundial & Anual & Global \\
-		\hline
-		Climàtica & Temperatura mitjana & NOAA & Diària $\rightarrow$ setmanal & Global, desigual \\
-		\hline
-		Climàtica & Humitat relativa & NOAA & Diària $\rightarrow$ setmanal & Global, desigual \\
-		\hline
-		Climàtica & Precipitació & NOAA & Diària $\rightarrow$ setmanal & Global, desigual \\
-		\hline
-	\end{tabular}
+	\caption{Absència observada en els fitxers WDI auditats.}
+		\label{tab:wdi_missingness}
+		\begin{tabular}{@{}p{5.2cm}r r@{}}
+		\toprule
+		\textbf{Indicador} & \textbf{Registres disponibles} & \textbf{Absència (\%)} \\
+		\midrule
+		Creixement del PIB & 2.799 & 4,3\\
+		PIB per càpita PPP & 2.697 & 7,8\\
+		Despesa sanitària (\% PIB) & 2.186 & 25,3\\
+		Llits hospitalaris & 1.395 & 52,3\\
+		Esperança de vida & 2.650 & 9,4\\
+		Infermeria i llevadoria & 1.240 & 57,6\\
+		Metges & 1.173 & 59,9\\
+		Població de 65+ & 2.915 & 0,4\\
+		Densitat de població & 2.588 & 11,6\\
+		Població total & 2.915 & 0,4\\
+		Atur & 2.571 & 12,1\\
+	Població urbana & 2.915 & 0,4\\
+\bottomrule
+\end{tabular}
 \end{table}
 
-\section{Preprocessament i enginyeria de característiques}
+Cada fitxer WDI auditat conté 2.926 registres, 261 codis diferents i 55 duplicats abans de filtrar agregats no-país. Per tant, el recompte de valors disponibles no equival al nombre de països únics. La integració definitiva es valida després del filtratge geogràfic i de la comprovació de la clau país-any.
+	
+	\begin{table}[!htbp]
+	\centering
+	\small
+	\caption{Indicadors WDI seleccionats i tractament d'integració.}
+		\label{tab:wdi_variables}
+		\begin{tabular}{@{}p{4.0cm}p{5.0cm}p{3.4cm}@{}}
+		\toprule
+		\textbf{Dimensió} & \textbf{Indicadors} & \textbf{Tractament} \\
+		\midrule
+		Econòmica & PIB per càpita PPP; creixement del PIB; atur & Valor anual retardat.\\
+		Sistema sanitari & Despesa sanitària; llits; metges; infermeria & Valor anual retardat.\\
+		Demogràfica & Població total; densitat; població de 65+; esperança de vida & Valor anual retardat.\\
+	Estructura territorial & Població urbana & Valor anual retardat.\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Aigua i sanejament: WHO/UNICEF JMP}
+\label{subsec:dades_jmp}
+
+Les estimacions del programa WHO/UNICEF Joint Monitoring Programme (JMP) s'incorporen per representar les condicions bàsiques de vida. Es conserven únicament les estimacions de residència total i nivell de servei bàsic. Les dues sèries seleccionades corresponen a aigua potable i sanejament. Aquesta selecció evita barrejar estimacions rurals i urbanes o nivells de servei diferents en una mateixa variable.
+
+Les dades són anuals i s'incorporen amb el mateix retard conservador de dos anys. La cobertura és inferior a la del World Bank; per tant, els valors absents es mantenen com a tals i es creen indicadors de disponibilitat. No s'extrapolen les estimacions JMP entre països.
+	
+	\begin{table}[!htbp]
+	\centering
+	\small
+	\caption{Auditoria inicial de les estimacions JMP seleccionades.}
+		\label{tab:jmp_auditoria}
+		\begin{tabular}{@{}p{5.2cm}r r p{3.0cm}@{}}
+		\toprule
+		\textbf{Indicador} & \textbf{Registres} & \textbf{Països} & \textbf{Filtre aplicat} \\
+		\midrule
+		Aigua potable bàsica & 3.991 & 163 & Residència total; servei bàsic.\\
+	Sanejament bàsic & 3.667 & 150 & Residència total; servei bàsic.\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Variables climàtiques CRU-CY 4.10}
+\label{subsec:dades_cru}
+
+La font climàtica utilitzada és CRU-CY 4.10, que proporciona sèries mensuals agregades per país. S'incorporen temperatura mitjana, mínima i màxima, precipitació, rang diürn de temperatura, pressió de vapor, nuvolositat, dies humits, gelades i evapotranspiració potencial. Aquesta font és més adequada per a una comparació internacional a escala de país que no pas una selecció irregular d'estacions meteorològiques. Per aquest motiu no es fusionen les observacions de NOAA GHCN, que són registres d'estació, ni les extraccions parcials d'Open-Meteo: no tenen la mateixa unitat espacial i no aporten una cobertura nacional homogènia.
+
+Els fitxers \texttt{.per} s'interpreten com a sèries mensuals. Els codis de valors absents documentats al processador es converteixen en \texttt{NA}. Els noms de país s'harmonitzen amb la taula de correspondències i qualsevol país no resolt queda identificat abans de la fusió. Les variables mensuals s'incorporen a la setmana mitjançant el valor del mes completament anterior. Així s'evita utilitzar la mitjana d'un mes que encara no ha acabat en una predicció feta durant aquell mateix mes.
+	
+	\begin{table}[!htbp]
+	\centering
+	\small
+	\caption{Variables climàtiques CRU-CY incorporades al conjunt integrat.}
+		\label{tab:cru_variables}
+		\begin{tabular}{@{}p{3.0cm}p{7.0cm}p{2.3cm}@{}}
+		\toprule
+		\textbf{Codi} & \textbf{Variable} & \textbf{Agregació} \\
+		\midrule
+		\texttt{tmp}, \texttt{tmn}, \texttt{tmx} & Temperatura mitjana, mínima i màxima & Valor mensual retardat.\\
+		\texttt{pre}, \texttt{wet} & Precipitació i dies humits & Valor mensual retardat.\\
+		\texttt{dtr}, \texttt{vap}, \texttt{cld} & Rang diürn, pressió de vapor i nuvolositat & Valor mensual retardat.\\
+	\texttt{frs}, \texttt{pet} & Dies de gelada i evapotranspiració potencial & Valor mensual retardat.\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+L'auditoria dels fitxers ha identificat dues còpies de CRU-CY. La còpia original conté 292 fitxers per variable; la còpia de reconstrucció en conté 291 per a \texttt{tmn}, perquè hi manca el fitxer d'Ascension. Per tant, s'utilitza la còpia original completa com a font autoritativa, sense eliminar ni moure cap fitxer de les carpetes d'origen.
+	
+	\begin{table}[!htbp]
+	\centering
+	\small
+	\caption{Comprovació de fitxers CRU-CY per variable.}
+		\label{tab:cru_auditoria}
+		\begin{tabular}{@{}l r r p{4.2cm}@{}}
+		\toprule
+		\textbf{Variable} & \textbf{Original} & \textbf{Còpia rebuild} & \textbf{Decisió} \\
+		\midrule
+		\texttt{cld}, \texttt{dtr}, \texttt{frs}, \texttt{pet}, \texttt{pre} & 292 cadascuna & 292 cadascuna & Sense diferències de noms.\\
+		\texttt{tmn} & 292 & 291 & Recuperar el fitxer d'Ascension de la còpia original.\\
+	\texttt{tmp}, \texttt{tmx}, \texttt{vap}, \texttt{wet} & 292 cadascuna & 292 cadascuna & Sense diferències de noms.\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Fonts no incorporades al panell principal}
+
+Les sèries d'influenza A, WHO FluNet i hantavirus no es fusionen amb el panell principal de COVID-19. La primera és un recompte de vigilància amb duplicats país-setmana pendents d'interpretació; FluNet conté mostres processades i resultats positius de laboratori, que no són equivalents als recomptes de vigilància general; i el conjunt d'hantavirus combina registres anuals i setmanals, mètriques diferents i duplicats en la clau analítica. Barrejar aquestes observacions en una mateixa variable objectiu generaria una mesura sense unitat epidemiològica comuna.
+
+Tampoc s'incorpora UN WPP 2024 al panell principal. La font conté més d'1,7 milions de registres, però més d'un milió no disposa de codi ISO3. A més, el World Bank ja proporciona població total i percentatge de població de 65 anys o més amb una absència baixa en l'extracció auditada. Per evitar dues estimacions demogràfiques potencialment diferents per a una mateixa clau país-any, s'utilitza una sola font demogràfica en el conjunt principal.
+
+Aquestes fonts es reserven per als experiments de transferència del capítol de modelatge. La seva adaptació requereix una variable objectiu específica per malaltia i una comparació separada amb un model entrenat des de zero.
+	
+	\begin{table}[!htbp]
+	\centering
+	\small
+	\caption{Fonts auditades que no formen part del panell principal de COVID-19.}
+		\label{tab:fonts_excloses}
+		\begin{tabular}{@{}p{3.0cm}p{4.4cm}p{5.0cm}@{}}
+		\toprule
+		\textbf{Font} & \textbf{Auditoria} & \textbf{Motiu de no-integració} \\
+		\midrule
+		Influenza A (OWID) & 134.044 registres; 3.409 duplicats país-setmana. & Recompte de vigilància diferent de la mortalitat COVID-19.\\
+		WHO FluNet & 195.127 registres; 88.265 duplicats país-setmana. & Mostres processades i positius de laboratori; no equival a incidència poblacional.\\
+	Hantavirus ECDC & 2.266 registres; 1.247 duplicats en la clau analítica. & Barreja de períodes anuals i setmanals i de mètriques diferents.\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Unificació de les fonts}
+
+Un cop harmonitzades les claus, les taules es fusionen sobre \texttt{iso3} i \texttt{week\_start}. Les fonts anuals s'uneixen mitjançant l'any de referència retardat i les fonts climàtiques mitjançant el mes completament anterior. Les fusions es validen com a relacions d'un a molts o de molts a un segons la granularitat original. Qualsevol duplicat de la clau final \texttt{(iso3, week\_start)} provoca una interrupció del procés.
+	
+	\begin{table}[!htbp]
+	\centering
+	\small
+	\caption{Resultat estructural de cada integració.}
+		\label{tab:resultat_integracio}
+		\begin{tabular}{@{}p{3.0cm}p{4.2cm}p{5.2cm}@{}}
+		\toprule
+		\textbf{Pas} & \textbf{Clau d'unió} & \textbf{Columnes que s'incorporen} \\
+		\midrule
+		OMS epidemiològica & ISO3 + setmana ISO & Casos, defuncions, acumulats i cobertura de notificació.\\
+		OMS clínica & ISO3 + setmana ISO & Hospitalitzacions i ingressos UCI a 7 i 28 dies.\\
+		World Bank & ISO3 + any retardat & Indicadors econòmics, demogràfics i de capacitat sanitària.\\
+		JMP & ISO3 + any retardat & Accés a aigua potable i sanejament bàsics.\\
+	CRU-CY & ISO3 + mes anterior & Deu variables climàtiques mensuals.\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Etapa 2: preprocessament i enginyeria de variables}
 \label{sec:preprocessament}
 
-El preprocessament és una de les fases més crítiques de qualsevol projecte de ciència de dades, i en el context d'aquest TFM ho és encara més perquè les dades provenen de tres fonts heterogènies amb granularitats, cobertures i qualitats molt diferents. Un preprocessament inadequat pot introduir biaixos, amplificar el soroll i, en última instància, invalidar les conclusions dels models. Per aquesta raó, s'ha dissenyat un pipeline de preprocessament en sis etapes encadenades, cadascuna de les quals s'implementa amb funcions de \texttt{pandas} i \texttt{scikit-learn} i es documenta per garantir la reproductibilitat. A la figura \ref{fig:pipeline_preprocessament} es mostra un esquema general d'aquest pipeline, des de la ingesta de dades fins a la generació de la matriu final de característiques.
+\subsection{Validació de claus i calendari}
 
-\begin{figure}[!htbp]
-  \centering
-  \begin{tikzpicture}[
-    pipelinebox/.style={draw=blue!60!black,fill=blue!7,rounded corners,minimum width=2.45cm,minimum height=1.45cm,text width=2.18cm,align=center,font=\scriptsize},
-    arrow/.style={-{Stealth[length=1.8mm]},thick,draw=gray!70}]
-    \node[pipelinebox] (a) {1. Ingesta\\OMS, World Bank i clima};
-    \node[pipelinebox,right=3mm of a] (b) {2. Validació\\d'esquema i qualitat};
-    \node[pipelinebox,right=3mm of b] (c) {3. Harmonització\\país-setmana ISO};
-    \node[pipelinebox,below=9mm of c] (d) {4. Tractament\\d'absències i revisions};
-    \node[pipelinebox,left=3mm of d] (e) {5. Enginyeria\\de característiques};
-    \node[pipelinebox,left=3mm of e] (f) {6. Etiqueta i\\particions temporals};
-    \node[draw=green!45!black,fill=green!7,rounded corners,below=9mm of e,minimum width=8.0cm,minimum height=8mm,font=\small,align=center] (g) {Matriu final de predictors i objectiu, amb traçabilitat de transformacions};
-    \draw[arrow] (a) -- (b); \draw[arrow] (b) -- (c);
-    \draw[arrow] (c) -- (d); \draw[arrow] (d) -- (e); \draw[arrow] (e) -- (f);
-    \draw[arrow] (f.south) |- (g.west);
-  \end{tikzpicture}
-  \caption{Esquema del pipeline de preprocessament, des de la ingesta de dades fins a la generació de les característiques finals.}
-  \label{fig:pipeline_preprocessament}
-\end{figure}
+La taula integrada s'ordena per país i setmana. Es comprova que no hi hagi claus duplicades, dates no interpretables ni setmanes fora del calendari ISO. No es creen observacions per a setmanes sense cap informació epidemiològica. Quan es construeix el calendari complet d'un país, les setmanes sense notificació es mantenen amb valors absents.
+	
+	\begin{table}[!htbp]
+	\centering
+	\small
+	\caption{Controls estructurals aplicats després de la integració.}
+		\label{tab:control_estructural}
+		\begin{tabular}{@{}p{4.2cm}p{4.0cm}p{4.0cm}@{}}
+		\toprule
+		\textbf{Control} & \textbf{Criteri d'acceptació} & \textbf{Acció si falla} \\
+		\midrule
+		Clau país-setmana & Una fila per \texttt{iso3, week\_start}. & Aturar i inspeccionar duplicats.\\
+		Codi de país & ISO3 reconegut o correspondència explícita. & Excloure del panell i registrar.\\
+		Data & Data vàlida i dilluns de setmana ISO. & Corregir només si la conversió és inequívoca.\\
+		Ordenació & Cronologia creixent dins de cada país. & Reordenar abans de calcular retards.\\
+	Valors absents & No convertir absència en zero. & Preservar \texttt{NA} i crear indicador de disponibilitat.\\
+\bottomrule
+\end{tabular}
+\end{table}
 
-\subsection{Alineació temporal i agregació de les fonts}
-\label{subsec:alineacio_temporal}
+\subsection{Tractament de revisions i valors impossibles}
 
-El primer pas del preprocessament consisteix a alinear temporalment les tres fonts de dades, que tenen granularitats diferents: l'OMS proporciona dades diàries o setmanals segons el país, el Banc Mundial proporciona dades anuals i la NOAA proporciona dades diàries o horàries. Per unificar-les, s'adopta com a unitat temporal de referència la \textbf{setmana epidemiològica} estàndard, definida pel sistema ISO 8601, que comença el dilluns i acaba el diumenge, i que s'identifica per l'any ISO i el número de setmana. Aquesta elecció es justifica perquè la majoria de països notifiquen les dades de COVID-19 de manera setmanal, i perquè la setmana és una unitat prou fina per capturar la dinàmica epidèmica però prou gruixuda per reduir el soroll de la notificació diària.
+Les correccions negatives de casos o defuncions notificades per l'OMS no representen incidència negativa. Es transformen en valors absents per a la variable corresponent, però no s'eliminen automàticament les altres variables de la mateixa fila. Aquesta decisió evita interpretar una revisió retrospectiva com una observació epidemiològica real.
 
-Per a les dades de l'OMS, s'agrupen les observacions diàries per setmana sumant els casos nous i les morts noves, i es conserven els valors acumulats de la darrera observació de la setmana. Per a les dades del Banc Mundial, que són anuals, s'assigna el valor de l'any corresponent a totes les setmanes d'aquell any; quan un any no té valor disponible, s'aplica una interpolació lineal entre l'any anterior i el posterior, o bé s'imputa el valor més proper disponible. Per a les dades de la NOAA, s'agrupen les observacions diàries per setmana calculant la mitjana per a la temperatura, la humitat relativa, la velocitat del vent i el punt de rosada, i la suma per a la precipitació; addicionalment, es calculen les mitjanes mòbils de set, catorze i vint-i-un dies per capturar l'efecte acumulat del clima.
+En canvi, els valors negatius de creixement del PIB i les anomalies climàtiques són vàlids i es conserven. No s'aplica una regla genèrica que elimini tots els valors negatius. Els valors extrems de casos i defuncions tampoc no es winsoritzen automàticament, ja que poden correspondre a episodis reals. Es marquen per a revisió mitjançant regles de domini i diagnòstics robustos.
+	
+	\begin{table}[!htbp]
+	\centering
+	\small
+	\caption{Tractament de valors negatius i extrems.}
+		\label{tab:tractament_extrems}
+		\begin{tabular}{@{}p{4.0cm}p{4.0cm}p{4.3cm}@{}}
+		\toprule
+		\textbf{Variable} & \textbf{Situació} & \textbf{Decisió} \\
+		\midrule
+		Casos i defuncions OMS & Correccions negatives & Convertir a absent i registrar.\\
+		PIB (creixement) & Valors negatius & Conservar: indiquen contracció econòmica.\\
+		Variables climàtiques & Anomalies negatives & Conservar: poden ser físicament vàlides.\\
+		Pics epidemiològics & Valors molt elevats & Conservar si són plausibles; revisar si hi ha evidència d'error.\\
+	Població i denominadors & Valors nuls o negatius & Convertir en absents i impedir el càlcul de taxes.\\
+\bottomrule
+\end{tabular}
+\end{table}
 
-Aquesta alineació produeix una taula on cada fila correspon a una combinació única de país (codi ISO3) i setmana epidemiològica (any ISO i número de setmana), i on cada columna correspon a una variable sanitària, socioeconòmica o climàtica. La taula resultant té una dimensió de \(N \times (p_s + p_{se} + p_c)\), on \(N\) és el nombre d'observacions país-setmana, i \(p_s\), \(p_{se}\) i \(p_c\) són el nombre de variables sanitàries, socioeconòmiques i climàtiques, respectivament. A la taula \ref{tab:resum_fonts} es presenta un resum de les variables i les seves característiques.
+\subsection{Tractament dels valors absents}
 
-\subsection{Tractament de valors faltants}
-\label{subsec:valors_faltants}
+No s'aplica una imputació global abans de separar les dades d'entrenament i de test. Les absències epidemiològiques no s'interpolen per construir l'objectiu, perquè això podria fabricar episodis o ocultar canvis en la notificació. Per a les variables contextuals, es conserven els valors absents i s'afegeixen indicadors de disponibilitat. Quan un model requereix imputació, l'imputador s'ajusta exclusivament amb el conjunt d'entrenament i es reutilitza sense reajustar-lo en validació i test.
 
-Els valors faltants són una de les principals fonts de soroll en aquest TFM, perquè la seva presència no és aleatòria sinó que està correlacionada amb la qualitat dels sistemes de notificació i amb les característiques socioeconòmiques dels països. Per exemple, els països de baixos ingressos tenen més probabilitat de tenir valors faltants en les variables socioeconòmiques i climàtiques, cosa que pot introduir biaixos si no es tracta adequadament. Per fer-hi front, s'apliquen tres estratègies complementàries segons la naturalesa de la variable.
+Les variables anuals del World Bank i JMP no s'interpolen entre anys. S'utilitza l'últim valor que compleix el retard de disponibilitat definit. Les variables climàtiques s'incorporen amb retard mensual i no s'omplen amb mitjanes regionals, per evitar introduir patrons climàtics artificials en països amb poca cobertura.
+	
+	\begin{table}[!htbp]
+	\centering
+	\small
+	\caption{Política de tractament de valors absents per família de variables.}
+		\label{tab:missing_policy}
+		\begin{tabular}{@{}p{3.5cm}p{5.0cm}p{4.0cm}@{}}
+		\toprule
+		\textbf{Família} & \textbf{Tractament al conjunt consolidat} & \textbf{Tractament en modelatge} \\
+		\midrule
+		Casos i defuncions & No imputar l'objectiu; conservar cobertura observada. & Excloure etiquetes incompletes; imputació de predictors només amb train.\\
+		Hospitalització i UCI & Mantenir absències i indicadors de disponibilitat. & Imputador ajustat amb train, si el model ho requereix.\\
+		World Bank i JMP & No interpolar ni substituir per zero. & Imputació específica del model, ajustada amb train.\\
+	CRU-CY & No imputar amb mitjanes globals o regionals. & Imputació específica del model i indicador d'absència.\\
+\bottomrule
+\end{tabular}
+\end{table}
 
-Per a les sèries temporals contínues, com la temperatura i la humitat, s'aplica una interpolació lineal amb un límit de tres observacions consecutives, implementada amb el mètode \texttt{interpolate} de \texttt{pandas} amb els paràmetres \texttt{method='linear'}, \texttt{limit=3} i \texttt{limit\_direction='both'}. Aquest límit evita extrapolacions excessives quan hi ha buits llargs, i garanteix que només s'imputen valors quan la sèrie és prou densa per fer-ho de manera fiable. Quan el buit supera les tres setmanes, es deixa el valor com a faltant i s'aplica l'estratègia següent.
-
-Per a les variables socioeconòmiques, que tenen una estructura anual i presenten correlacions fortes entre elles (per exemple, el PIB per càpita i la despesa sanitària per càpita estan altament correlacionats), s'aplica una \textbf{imputació múltiple per equacions encadenades} (MICE, per les sigles en anglès \emph{Multivariate Imputation by Chained Equations}). Aquest mètode, implementat amb la classe \texttt{IterativeImputer} de \texttt{scikit-learn} amb deu iteracions i un estimador de regressió, modela cada variable amb valors faltants com a funció de la resta de variables, i genera múltiples imputacions que es ponderen per obtenir una estimació robusta. L'avantatge d'aquest enfocament és que preserva les correlacions entre variables i redueix el biaix que introduiria una imputació simple per la mitjana.
-
-Per a les variables climàtiques de països sense cap estació meteorològica propera, s'aplica una \textbf{imputació per mitjana regional}. Els països s'agrupen segons la classificació climàtica de Köppen-Geiger, que divideix el món en cinc grans grups (tropical, sec, temperat, continental i polar), i s'imputa el valor mitjà de la regió climàtica corresponent per a cada setmana. Aquesta estratègia és més conservadora que una imputació global, perquè respecta les diferències climàtiques entre regions.
-
-Addicionalment, es genera una \textbf{variable indicadora de valor imputat} per a cada variable que ha requerit imputació, de manera que els models poden aprendre si la presència d'un valor imputat està correlacionada amb la gravetat. Aquesta pràctica, coneguda com a \emph{missing indicator}, és habitual en la literatura i ajuda a mitigar el biaix que introdueix la imputació.
-
-\subsection{Detecció i tractament de valors extrems}
-\label{subsec:outliers}
-
-Els valors extrems, o \emph{outliers}, són especialment problemàtics en aquest TFM perquè poden correspondre a brots epidèmics reals que cal preservar, o bé a errors de notificació que cal corregir. Per distingir-los, s'aplica el criteri de l'\textbf{rang interquartílic} (IQR) amb un factor multiplicador de tres, que és més conservador que el factor 1,5 habitual. Formalment, per a una variable \(x\), es calculen el primer quartil \(Q_1\), el tercer quartil \(Q_3\) i l'IQR com \(Q_3 - Q_1\), i es defineixen els límits inferior i superior com:
-
-\[
-L_{\text{inf}} = Q_1 - k \cdot \text{IQR}, \qquad
-L_{\text{sup}} = Q_3 + k \cdot \text{IQR}
-\]
-
-amb \(k = 3\). Els valors que queden fora d'aquest interval es consideren extrems i se substitueixen per \textbf{winsorització} als percentils 1 i 99, és a dir, els valors per sota del percentil 1 es reemplacen pel valor del percentil 1, i els valors per sobre del percentil 99 es reemplacen pel valor del percentil 99. Aquesta estratègia preserva la informació dels brots reals (perquè no elimina les files) però redueix l'impacte dels valors més extrems sobre els models.
-
-Addicionalment, s'aplica una \textbf{detecció d'inconsistències} basada en regles de domini: per exemple, els casos i les morts no poden ser negatius, la taxa de letalitat no pot superar l'u, i la temperatura no pot estar per sota del zero absolut. Quan es detecta una inconsistència, es corregeix mitjançant interpolació o s'elimina l'observació, i es documenta el motiu al registre de qualitat de dades.
-
-\subsection{Enginyeria de característiques}
+\subsection{Variables derivades}
 \label{subsec:enginyeria}
 
-Un cop les dades estan netes i alineades, es procedeix a l'enginyeria de característiques, que té com a objectiu transformar les variables originals en representacions més informatives per als models. Es generen tres famílies de variables derivades: taxes i indicadors normalitzats, finestres mòbils i retards.
-
-\subsubsection{Taxes i indicadors normalitzats}
-
-La primera família inclou taxes i indicadors que permeten comparar països de mides molt diferents. Concretament, es calculen la \textbf{incidència} i la \textbf{mortalitat per cada cent mil habitants}, dividint el nombre de casos nous i el nombre de morts noves per la població total del país i multiplicant per cent mil. Es calcula també la \textbf{taxa de letalitat} com el quocient entre morts i casos, amb una salvaguarda per evitar la divisió per zero:
+Les variables de recompte es transformen en taxes per cada milió d'habitants per facilitar la comparació entre països de dimensions diferents. La població s'obté de l'indicador anual corresponent i s'incorpora amb el retard establert. Per a un país $i$ i una setmana $t$:
 
 \[
-\text{CFR}_{i,t} = \frac{\text{morts}_{i,t}}{\max(\text{casos}_{i,t}, 1)}
+C_{i,t}^{(M)}=\frac{\text{casos}_{i,t}}{\text{població}_{i,t}}\times 10^6,
+\qquad
+D_{i,t}^{(M)}=\frac{\text{defuncions}_{i,t}}{\text{població}_{i,t}}\times 10^6.
 \]
 
-on \(i\) indexa el país i \(t\) la setmana. A més, es calcula la \textbf{ràtio de despesa sanitària sobre el PIB} i el \textbf{logaritme del PIB per càpita}, que redueix l'asimetria de la distribució i facilita l'aprenentatge dels models lineals.
-
-\subsubsection{Finestres mòbils}
-
-La segona família inclou \textbf{mitjanes mòbils} de diferents longituds, que capturen l'efecte acumulat de les variables al llarg del temps. Per a la temperatura i la humitat es calculen mitjanes mòbils de set, catorze i vint-i-un dies, que corresponen aproximadament a una, dues i tres setmanes, i que permeten capturar l'efecte del clima sobre la transmissió amb diferents retards. Per a casos i morts es calcula una mitjana mòbil de set dies, que suavitza el soroll de la notificació i redueix l'impacte dels pics artificials. Formalment, la mitjana mòbil de finestra \(w\) per a una variable \(x\) es defineix com:
-
-\[
-\text{MA}_w(x_t) = \frac{1}{w} \sum_{j=0}^{w-1} x_{t-j}
-\]
-
-\subsubsection{Retards (lags)}
-
-La tercera família inclou \textbf{retards} de set, catorze i vint-i-un dies per a les variables climàtiques i socioeconòmiques, que permeten modelar l'efecte diferit sobre la gravetat. La selecció dels retards es justifica amb les funcions de correlació creuada (CCF) calculades a l'anàlisi exploratòria de dades, que mostren que les variables climàtiques tenen el màxim efecte sobre la gravetat amb un retard d'entre una i tres setmanes. Formalment, el retard de \(k\) setmanes d'una variable \(x\) es defineix com:
-
-\[
-\text{lag}_k(x_t) = x_{t-k}
-\]
-
-A la taula \ref{tab:caracteristiques_derivades} es resumeixen les principals característiques derivades que es generen en aquesta fase.
-
-\begin{table}[!htbp]
+Es creen retards setmanals i mitjanes mòbils calculats exclusivament dins de cada país. Aquestes variables resumeixen la tendència recent i permeten als models utilitzar informació passada sense accedir al futur. Les variables socioeconòmiques anuals i climàtiques mensuals mantenen la seva freqüència d'origen en el diccionari de dades, encara que el valor s'incorpori a diverses files setmanals.
+	
+	\begin{table}[!htbp]
 	\centering
 	\small
-	\caption{Resum de les característiques derivades generades a la fase d'enginyeria.}
-	\label{tab:caracteristiques_derivades}
-	\begin{tabular}{|p{3.5cm}|p{5cm}|p{3cm}|}
-		\hline
-		\textbf{Família} & \textbf{Variables} & \textbf{Finestres o retards} \\
-		\hline
-		Taxes i indicadors & Incidència, mortalitat, CFR, ràtio de despesa, log(PIB) & -- \\
-		\hline
-		Mitjanes mòbils & Temperatura, humitat, casos, morts & 7, 14, 21 dies \\
-		\hline
-		Retards (lags) & Temperatura, humitat, PIB, despesa sanitària & 7, 14, 21 dies \\
-		\hline
-	\end{tabular}
+	\caption{Variables derivades del preprocessament.}
+		\label{tab:derived_features}
+		\begin{tabular}{@{}p{3.4cm}p{5.0cm}p{4.0cm}@{}}
+		\toprule
+		\textbf{Família} & \textbf{Variables derivades} & \textbf{Regla} \\
+		\midrule
+		Taxes epidemiològiques & Casos i defuncions per milió & Recompte dividit per població disponible.\\
+		Transformació & $\log(1+x)$ per a taxes asimètriques & Redueix asimetria sense eliminar zeros.\\
+		Retards & Lags 1, 2 i 4 setmanes & Desplaçament dins de cada país.\\
+		Finestres mòbils & Mitjana de les 4 setmanes anteriors & Només observacions passades.\\
+		Calendari & Sinus i cosinus de setmana de l'any & Representació cíclica de l'estacionalitat.\\
+	Disponibilitat & Indicadors de valors absents per font & Distingeix absència de valor zero.\\
+\bottomrule
+\end{tabular}
 \end{table}
 
-\subsection{Normalització i codificació de variables categòriques}
-\label{subsec:normalitzacio}
+\subsection{Construcció de l'índex epidemiològic i variable objectiu}
+\label{subsec:index_objectiu}
 
-Les variables numèriques es transformen amb \textbf{StandardScaler}, que centra la distribució a mitjana zero i desviació estàndard u, per als models lineals i les xarxes neuronals, i amb \textbf{MinMaxScaler}, que escala al rang entre zero i u, per als models basats en arbres, que són menys sensibles a l'escala però més estables amb rangs fitats. Formalment, l'estandardització es defineix com:
+La variable objectiu principal és l'índex d'impacte epidemiològic-sanitari (IES), que resumeix dues dimensions observables: la incidència de casos i la mortalitat. Es manté la ponderació equilibrada del disseny anterior perquè cap de les dues dimensions domini per construcció l'indicador. Primer s'aplica una transformació logarítmica a les taxes per milió. Després, cada component es normalitza amb els percentils 1 i 99 del període de referència 2020--2022 i es limita a l'interval $[0,1]$:
 
 \[
-z = \frac{x - \mu}{\sigma}
+T_{i,t}=\operatorname{clip}\left(
+\frac{\log(1+C_{i,t}^{(M)})-P_1^C}{P_{99}^C-P_1^C},0,1\right),
+\]
+\[
+M_{i,t}=\operatorname{clip}\left(
+\frac{\log(1+D_{i,t}^{(M)})-P_1^D}{P_{99}^D-P_1^D},0,1\right),
+\qquad
+IES_{i,t}=0.5T_{i,t}+0.5M_{i,t}.
 \]
 
-on \(\mu\) i \(\sigma\) són la mitjana i la desviació estàndard calculades \emph{només} amb el conjunt d'entrenament, i aplicades al de test per evitar el \emph{data leakage}. La normalització MinMax es defineix com:
+Els percentils de referència es calculen una sola vegada i es conserven per a totes les particions posteriors. Això fa que l'escala sigui comparable al llarg del temps. La saturació de valors posteriors al període de referència es revisa a l'EDA i s'informa com a limitació si és rellevant.
+
+Per convertir l'índex en una tasca predictiva, l'objectiu és la mitjana de l'IES de les quatre setmanes següents:
 
 \[
-x' = \frac{x - \min(x)}{\max(x) - \min(x)}
+y_{i,t}=IES^{(4w)}_{i,t}=\frac{1}{4}\sum_{h=1}^{4}IES_{i,t+h}.
 \]
 
-Els paràmetres d'escalat s'ajusten exclusivament amb el conjunt d'entrenament i es guarden per aplicar-los al de test i a qualsevol dada futura.
-
-Les variables categòriques, com la regió OMS o el grup d'ingressos del Banc Mundial, es transformen amb \textbf{one-hot encoding} mitjançant \texttt{pandas.get\_dummies} amb l'opció \texttt{drop\_first=True}, que elimina la primera categoria per evitar la col·linearitat perfecta en els models lineals. Aquesta transformació genera una columna binària per a cada categoria, de manera que el model pot aprendre efectes específics de cada regió o grup d'ingressos sense assumir una relació ordinal que no existeix.
-
-\subsection{Estratègies de mitigació del biaix geogràfic}
-\label{subsec:mitigacio_biaix}
-
-Un dels reptes identificats a l'estat de l'art és el biaix geogràfic, que es manifesta en el fet que els models entrenats amb dades globals tendeixen a funcionar millor en les regions amb més dades (Europa i Amèrica del Nord) que en les regions amb menys dades (Àfrica, Àsia Sud-oriental i Pacífic Occidental). Per mitigar aquest biaix, s'apliquen tres estratègies complementàries.
-
-La primera és la \textbf{ponderació de mostres}, que consisteix a assignar un pes més alt a les observacions de regions amb menys dades o amb infraestructures de notificació més febles. Formalment, el pes \(w_i\) de l'observació \(i\) es defineix com la inversa de la freqüència relativa de la seva regió al conjunt d'entrenament, normalitzada perquè la suma de pesos sigui igual al nombre d'observacions:
-
-\[
-w_i = \frac{1/f_{r(i)}}{\sum_j 1/f_{r(j)}} \cdot N
-\]
-
-on \(f_{r(i)}\) és la freqüència relativa de la regió \(r(i)\) a la qual pertany l'observació \(i\). Aquesta ponderació s'implementa amb el paràmetre \texttt{sample\_weight} de \texttt{scikit-learn} i \texttt{XGBoost}.
-
-La segona és la \textbf{validació geogràfica}, que s'ha descrit a la secció \ref{sec:validacio_tecnica} i que assegura que les regions amb menys dades estiguin representades en els conjunts de validació. La tercera és la \textbf{documentació explícita de les limitacions} del model per a cada regió i període, que es recull a la secció de resultats i que permet als usuaris del model conèixer les condicions en què les prediccions són més fiables i en quines cal interpretar-les amb cautela.
-
-\subsection{Verificació de la qualitat de les dades}
-\label{subsec:qualitat_dades}
-
-Finalment, s'implementa un conjunt de \textbf{comprovacions de qualitat} que s'executen automàticament al final del pipeline i que generen un informe de qualitat per a cada conjunt de dades. Aquestes comprovacions inclouen la verificació que no hi hagi valors negatius en variables que no poden ser-ho (casos, morts, població), que les taxes estiguin dins de rangs plausibles, que les sèries temporals no tinguin salts massa grans entre setmanes consecutives (excepte quan hi ha un brot conegut), i que les distribucions de les variables no hagin canviat de manera sobtada entre períodes. L'informe de qualitat es desa al repositori del projecte i es pot consultar per a cada execució del pipeline, la qual cosa facilita la detecció de problemes i la traçabilitat dels resultats.
-
-Amb aquest conjunt d'etapes, el pipeline de preprocessament garanteix que les dades que alimenten els models siguin coherents, estiguin alineades temporalment i geogràficament, i estiguin lliures dels biaixos més evidents. A la figura \ref{fig:pipeline_preprocessament} es mostra un resum visual de tot el procés, des de la ingesta fins a la generació de la matriu final de característiques.
-
-
-\subsection{Traçabilitat del preprocessament i exemples de transformació}
-\label{subsec:traçabilitat_preprocessament}
-
-Aquesta secció documenta el recorregut de les dades des dels fitxers d'origen fins a les matrius que poden consumir els models. És important distingir entre (i) el panell principal de COVID-19, utilitzat per entrenar i avaluar els models d'origen; (ii) les dades de grip A, preparades com a primer domini objectiu de transferència; i (iii) els conjunts històrics de grip de 1918 i hantavirus, que s'han auditat però que no s'han de presentar com a experiments de transferència completats. Igualment, els fitxers socioeconòmics i climàtics descarregats constitueixen fonts contextuals candidates: no s'afirma que hagin entrat en el model principal mentre no hi hagi un panell integrat i una execució reproduïble que ho acrediti.
-
-\begin{figure}[!htbp]
-\centering
-\begin{tikzpicture}[
-  node distance=7mm,
-  src/.style={draw=blue!55!black,fill=blue!6,rounded corners,minimum width=3.0cm,minimum height=9mm,align=center,font=\small},
-  processnode/.style={draw=gray!65,fill=gray!8,rounded corners,minimum width=4.5cm,minimum height=9mm,align=center,font=\small},
-  finalnode/.style={draw=green!45!black,fill=green!7,rounded corners,minimum width=4.5cm,minimum height=9mm,align=center,font=\small},
-  arr/.style={-{Stealth[length=2mm]},thick}
-]
-\node[src] (covid) {COVID-19\\panell OMS};
-\node[src,right=5mm of covid] (owid) {Grip A\\OWID};
-\node[src,right=5mm of owid] (hist) {Chicago 1918 /\\hantavirus};
-\node[processnode,below=12mm of owid] (audit) {1. Auditoria de columnes, claus i granularitat};
-\node[processnode,below=of audit] (clean) {2. Filtratge, dates ISO i control de duplicats};
-\node[processnode,below=of clean] (feat) {3. Lags, agregacions mòbils i variables cícliques};
-\node[processnode,below=of feat] (seq) {4. Finestres temporals i objectiu futur};
-\node[processnode,below=of seq] (split) {5. Partició cronològica + purga de l'horitzó};
-\node[finalnode,below=of split] (scale) {6. Escalat només amb entrenament i exportació};
-\draw[arr] (covid.south) -- ++(0,-4mm) -| (audit.north);
-\draw[arr] (owid.south) -- (audit.north);
-\draw[arr] (hist.south) -- ++(0,-4mm) -| (audit.north);
-\draw[arr] (audit) -- (clean);
-\draw[arr] (clean) -- (feat);
-\draw[arr] (feat) -- (seq);
-\draw[arr] (seq) -- (split);
-\draw[arr] (split) -- (scale);
-\end{tikzpicture}
-\caption{Flux de preparació de dades i controls aplicats abans de generar les matrius d'entrenament. Les fonts històriques s'aturen quan no compleixen els requisits de granularitat del protocol temporal.}
-\label{fig:preprocess_pipeline}
-\end{figure}
-
-\subsubsection{Panell de COVID-19: domini font}
-
-El panell setmanal principal es troba a \texttt{data/processed/weekly\_model\_panel\_candidate.csv}. Conté 68.378 files i s'utilitza per a la predicció de la mortalitat futura per cada 100.000 habitants. La configuració del Transformer epidemiològic utilitza una finestra d'entrada de vuit setmanes, nou predictors epidemiològics i un horitzó de quatre setmanes. Les nou variables, en l'ordre exacte del checkpoint, es mostren a la taula \ref{tab:covid_features_font}.
-
-\begin{table}[!htbp]
-\centering
-\small
-\caption{Variables d'entrada del Transformer epidemiològic preentrenat amb COVID-19.}
-\label{tab:covid_features_font}
-\begin{tabular}{@{}rlp{8.0cm}@{}}
-\toprule
-\textbf{Núm.} & \textbf{Nom tècnic} & \textbf{Interpretació} \\
-\midrule
-1 & \texttt{weekly\_cases\_per\_million\_lag1} & Casos setmanals per milió, retard d'una setmana.\\
-2 & \texttt{weekly\_cases\_per\_million\_lag2} & Casos setmanals per milió, retard de dues setmanes.\\
-3 & \texttt{weekly\_cases\_per\_million\_lag4} & Casos setmanals per milió, retard de quatre setmanes.\\
-4 & \texttt{weekly\_deaths\_per\_million\_lag1} & Defuncions setmanals per milió, retard d'una setmana.\\
-5 & \texttt{weekly\_deaths\_per\_million\_lag2} & Defuncions setmanals per milió, retard de dues setmanes.\\
-6 & \texttt{weekly\_deaths\_per\_million\_lag4} & Defuncions setmanals per milió, retard de quatre setmanes.\\
-7 & \texttt{rt\_mean\_lag1} & Mitjana de l'Rt amb retard d'una setmana.\\
-8 & \texttt{weekly\_cases\_per\_million\_previous\_4w\_mean} & Mitjana dels casos per milió de les quatre setmanes anteriors.\\
-9 & \texttt{weekly\_deaths\_per\_million\_previous\_4w\_mean} & Mitjana de les defuncions per milió de les quatre setmanes anteriors.\\
-\bottomrule
-\end{tabular}
-\end{table}
-
-El preprocessament temporal transforma les observacions en seqüències ordenades per país. Per a cada origen temporal $t$, la matriu d'entrada conté les vuit setmanes disponibles fins a $t$ i l'etiqueta correspon a la mitjana de la mortalitat per 100.000 habitants de les quatre setmanes futures. Les particions temporals i geogràfiques s'han de construir abans d'ajustar qualsevol transformació estadística; els imputadors i escaladors s'ajusten únicament amb les dades d'entrenament i després s'apliquen, sense reajustar-los, a validació i test.
-
-\begin{table}[!htbp]
-\centering
-\small
-\caption{Exemple esquemàtic de la construcció de seqüències i de l'objectiu del domini font. Les files són il·lustratives i no representen observacions reals d'un país.}
-\label{tab:covid_seq_example}
-\begin{tabular}{@{}lll@{}}
-\toprule
-\textbf{Element} & \textbf{Contingut} & \textbf{Ús} \\
-\midrule
-Clau d'agrupació & \texttt{iso3} & Evita barrejar països diferents.\\
-Ordenació & \texttt{week\_start} ascendent & Preserva l'ordre cronològic.\\
-Entrada & $X_{t-7},\ldots,X_t$ & 8 setmanes $\times$ 9 predictors.\\
-Etiqueta & $\frac{1}{4}\sum_{j=1}^{4}y_{t+j}$ & Mitjana de mortalitat futura a 4 setmanes.\\
-\bottomrule
-\end{tabular}
-\end{table}
-
-\subsubsection{Grip A: preparació del domini objectiu}
-
-La font seleccionada per al primer experiment és el fitxer d'Our World in Data \texttt{weekly-confirmed-cases-of-influenza-a.csv}, amb les columnes \texttt{Entity}, \texttt{Code}, \texttt{Week} i \texttt{Influenza A - All types of surveillance}. El fitxer conté 134.044 registres i 178 entitats. Quatre territoris del Regne Unit (Anglaterra, Irlanda del Nord, Escòcia i Gal·les) no disposen de codi ISO3 en aquesta font; per tant, no s'han de barrejar amb les observacions identificades inequívocament per país en l'avaluació principal. Abans d'agrupar, es valida la unicitat de la clau país-setmana i es descarten els codis absents o no vàlids per al protocol internacional.
-
-La setmana epidemiològica es converteix en la data del dilluns corresponent a la setmana ISO. Les observacions s'ordenen per codi i data. A partir del recompte setmanal confirmat es construeix una transformació logarítmica $z_t=\log(1+c_t)$ i variables retardades, mitjanes i desviacions mòbils, així com variables estacionals cícliques. La finestra d'entrada prevista és de vuit setmanes i l'objectiu és la mitjana dels recomptes confirmats de les quatre setmanes següents. Aquesta variable és un recompte de casos confirmats per vigilància, no una taxa d'incidència poblacional ni una mesura directa de mortalitat o gravetat clínica.
-
-\begin{table}[!htbp]
-\centering
-\small
-\caption{Traçabilitat de les transformacions previstes per a la sèrie setmanal de grip A.}
-\label{tab:influenza_preprocess}
-\begin{tabular}{@{}p{3.0cm}p{5.0cm}p{5.0cm}@{}}
-\toprule
-\textbf{Pas} & \textbf{Operació} & \textbf{Resultat / control} \\
-\midrule
-Lectura & Importar \texttt{Entity}, \texttt{Code}, \texttt{Week} i recompte. & Comprovar tipus, valors absents i rang temporal.\\
-Filtratge geogràfic & Conservar codis ISO3 vàlids per a l'anàlisi entre països. & Els quatre territoris sense ISO3 queden fora d'aquest protocol.\\
-Conversió temporal & Interpretar any-setmana ISO i obtenir el dilluns de la setmana. & Clau temporal comparable i ordenable.\\
-Control de duplicats & Comprovar unicitat de \texttt{Code}--\texttt{week\_start}. & No sumar registres duplicats sense entendre'n l'origen.\\
-Transformació & $z_t=\log(1+c_t)$ i càlcul de retards / estadístics mòbils. & Redueix l'asimetria del recompte i incorpora memòria temporal.\\
-Seqüenciació & 8 setmanes d'entrada i 4 setmanes futures d'etiqueta. & Excloure finestres incompletes.\\
-Partició & Entrenament anterior a 2023; validació durant 2023; test des de 2024, amb purga de l'horitzó. & Evita que les etiquetes de les particions se solapin temporalment.\\
-Escalat & Ajustar els escaladors només amb entrenament. & Reutilitzar els paràmetres en validació i test.\\
-\bottomrule
-\end{tabular}
-\end{table}
-
-Cal tenir present que la vigilància virològica no observa tots els casos existents: el nombre de confirmacions depèn del volum de proves, dels criteris de testatge i de la notificació de cada país. Per això, els resultats d'aquest experiment s'han d'interpretar com a predicció de recomptes confirmats dins del sistema de vigilància i no com a predicció directa de la transmissió real.
-
-\subsubsection{Grip de 1918 a Chicago: dades històriques i covariables contextuals}
-
-El conjunt històric descarregat de Dryad inclou \texttt{points.csv}, amb punts geocodificats de defuncions per grip i pneumònia, i \texttt{tracts.csv}, amb 496 sectors censals i variables demogràfiques del cens de 1920. El període epidemiològic documentat comprèn set setmanes, del 29 de setembre al 16 de novembre de 1918. La durada és inferior a la finestra de vuit setmanes del model font; per tant, aquest conjunt no és directament compatible amb la mateixa configuració seqüencial sense redefinir el protocol i tornar a entrenar o adaptar l'arquitectura. A més, les covariables del cens són de 1920, posteriors a l'epidèmia, i només poden emprar-se com a aproximacions històriques amb aquesta limitació explícita.
-
-Les dades climàtiques s'han preparat a partir de l'estació NOAA \texttt{USW00014881} (Fort Dearborn), amb observacions diàries de precipitació, neu i temperatures màxima i mínima. Els fitxers derivats es troben a \texttt{data/processed/context/chicago\_1918\_climate\_daily.csv} i \texttt{chicago\_1918\_climate\_weekly.csv}. La taula \ref{tab:chicago_sources} resumeix les fonts i els límits d'ús.
-
-\begin{table}[!htbp]
-\centering
-\small
-\caption{Fonts disponibles per a l'estudi històric de Chicago el 1918.}
-\label{tab:chicago_sources}
-\begin{tabular}{@{}p{3.2cm}p{5.0cm}p{4.8cm}@{}}
-\toprule
-\textbf{Fitxer} & \textbf{Contingut} & \textbf{Limitació metodològica} \\
-\midrule
-\texttt{points.csv} & Punts geocodificats de defuncions per grip i pneumònia. & Cal verificar l'assignació espacial i la definició exacta de cada registre.\\
-\texttt{tracts.csv} & 496 sectors i indicadors del cens de 1920. & El cens és posterior al brot de 1918.\\
-\texttt{chicago\_1918\_climate\_daily.csv} & Variables meteorològiques diàries de NOAA. & Una sola estació; no representa tota la variabilitat microclimàtica urbana.\\
-\texttt{chicago\_1918\_climate\_weekly.csv} & Agregació setmanal de les variables diàries. & S'ha de documentar la regla d'agregació de cada variable.\\
-\bottomrule
-\end{tabular}
-\end{table}
-
-\subsubsection{Hantavirus: auditoria de granularitat}
-
-El fitxer \texttt{hantavirus\_eu\_2010\_2024.csv} conté 2.266 registres i 17 columnes, amb informació de país, any, mes, setmana, malaltia, serotip, mètrica i valor. L'auditoria ha detectat que el camp \texttt{month} és buit i que 1.498 registres no tenen valor a \texttt{iso\_week}; a més, una part important de les observacions són anuals. Amb aquesta estructura no es pot construir, sense supòsits addicionals, una sèrie setmanal comparable amb el model font. En conseqüència, l'hantavirus es manté com a domini auditat i no com a experiment seqüencial completat.
-
-\subsubsection{Variables socioeconòmiques i climàtiques: disponibilitat i ús efectiu}
-
-S'han descarregat fitxers de context del Banc Mundial i de meteorologia (Open-Meteo / NOAA). Tanmateix, la descàrrega no equival a integració en el conjunt d'entrenament. L'extracció Open-Meteo per país va quedar limitada per respostes HTTP 429: es van obtenir 27.395 registres diaris i 3.920 registres setmanals per a cinc països, mentre que 163 països van quedar amb errors en aquella execució. Els fitxers del Banc Mundial disponibles inclouen diverses exportacions amb períodes i conjunts d'indicadors diferents; abans d'afirmar cobertura 2010--2024 cal fixar una exportació única, validar-ne els anys i documentar els percentatges de valors absents.
-
-Per tant, les variables socioeconòmiques i climàtiques s'han de tractar com a covariables candidates, no com a predictors efectivament utilitzats en els resultats principals reportats en aquesta memòria, fins que existeixi una taula integrada amb claus país-any/setmana, política d'interpolació o imputació justificada i una nova execució dels models. Aquesta distinció evita atribuir al model informació contextual que no ha rebut realment.
-
-
-\section{Models de referència: configuració experimental}
-\label{sec:models_referencia}
-
-Els models de referència s'utilitzen exclusivament com a comparadors empírics dels models temporals profunds. D'acord amb l'abast metodològic del treball, no es desenvolupa aquí una explicació teòrica dels algoritmes Random Forest i XGBoost. La seva implementació es documenta mitjançant la configuració experimental, les variables d'entrada, la partició de dades i les mètriques reportades.
-
-En els experiments clàssics s'han utilitzat regressors Random Forest i XGBoost, juntament amb una regressió Ridge i un predictor de mediana com a referència simple. La comparació s'ha de fer sempre sobre les mateixes observacions de test i amb la mateixa definició de l'objectiu. En l'avaluació temporal i geogràfica, els resultats s'informen amb MAE, RMSE, $R^2$ i correlacions de rang quan són calculables. No s'interpreta l'AUC-ROC perquè l'objectiu principal d'aquests experiments és una variable contínua de regressió.
-
-La configuració efectiva i els hiperparàmetres de cada execució es conserven als fitxers de configuració i als artefactes de resultats del repositori. No s'assumeix que una cerca de cinc particions o una mateixa configuració s'hagi aplicat a totes les famílies de models: només es descriu com a procediment executat quan queda registrat en els artefactes de l'experiment corresponent.
-
-
-\section{Aprenentatge per transferència}
-\label{sec:transfer_learning_tecnic}
-
-L'aprenentatge per transferència (\emph{transfer learning}) és una de les estratègies més potents per abordar l'escassetat de dades en malalties infeccioses emergents. La idea central és aprofitar el coneixement après en un domini ric en dades (anomenat \emph{domini font}) per millorar el rendiment en un domini amb poques dades (anomenat \emph{domini objectiu}). En el context d'aquest TFM, el domini font és la COVID-19, per a la qual hi ha milions d'observacions disponibles, i els dominis objectiu són malalties amb poques dades, com la grip A, la grip espanyola o l'hantavirus. Aquesta secció descriu els fonaments teòrics de l'aprenentatge per transferència, les seves variants principals, la formulació matemàtica, els algorismes emprats, exemples de càlcul i la configuració específica en aquest TFM.
-
-\subsection{Motivació i definició formal}
-\label{subsec:motivacio_transfer}
-
-El problema que motiva l'aprenentatge per transferència es pot formular de la manera següent. Suposem que tenim un domini font $\mathcal{D}_S = \{\mathcal{X}_S, P(X_S)\}$ i una tasca font $\mathcal{T}_S = \{\mathcal{Y}_S, f_S(\cdot)\}$, on $\mathcal{X}_S$ és l'espai de característiques, $P(X_S)$ és la distribució marginal de les característiques, $\mathcal{Y}_S$ és l'espai d'etiquetes i $f_S$ és la funció objectiu que volem aprendre. De manera similar, tenim un domini objectiu $\mathcal{D}_T = \{\mathcal{X}_T, P(X_T)\}$ i una tasca objectiu $\mathcal{T}_T = \{\mathcal{Y}_T, f_T(\cdot)\}$. L'objectiu de l'aprenentatge per transferència és millorar l'aprenentatge de la funció objectiu $f_T$ utilitzant el coneixement après sobre $\mathcal{D}_S$ i $\mathcal{T}_S$, assumint que $\mathcal{D}_S \neq \mathcal{D}_T$ o $\mathcal{T}_S \neq \mathcal{T}_T$.
-
-En el context d'aquest TFM, el domini font i el domini objectiu difereixen en la distribució de les característiques (per exemple, la COVID-19 i la grip A tenen taxes de transmissió, letalitat i perfils socioeconòmics diferents) i en la funció objectiu (la gravetat es mesura amb mètriques diferents). Tanmateix, comparteixen característiques estructurals: totes dues són malalties respiratòries, es transmeten per aerosols, afecten població similar i tenen dinàmiques temporals comparables. Aquesta similitud estructural és la que fa possible la transferència.
-
-A la figura \ref{fig:transfer_learning_esquema} es mostra un esquema del procés d'aprenentatge per transferència, amb les tres fases principals: pre-entrenament amb dades del domini font, congelació de les capes inicials i fine-tuning de les capes finals amb dades del domini objectiu.
-
-\begin{figure}[!htbp]
-  \centering
-  \begin{tikzpicture}[
-    stage/.style={draw=blue!60!black,fill=blue!7,rounded corners,minimum width=3.3cm,minimum height=1.25cm,text width=3.0cm,align=center,font=\small},
-    data/.style={draw=gray!60,fill=gray!10,rounded corners,minimum width=2.8cm,minimum height=8mm,text width=2.6cm,align=center,font=\scriptsize},
-    arrow/.style={-{Stealth[length=2mm]},thick,draw=gray!70}]
-    \node[data] (source) {Domini font\\COVID-19};
-    \node[stage,right=5mm of source] (pretrain) {Fase 1\\Preentrenament de l'encoder i del cap};
-    \node[data,right=5mm of pretrain] (weights) {Pesos apresos\\i metadades};
-    \node[stage,below=12mm of pretrain] (freeze) {Fase 2\\Congelació de l'encoder i entrenament del cap objectiu};
-    \node[stage,below=of freeze] (fine) {Fase 3\\Fine-tuning de tota la xarxa};
-    \node[data,left=5mm of fine] (target) {Domini objectiu\\Grip A / grip / hantavirus};
-    \node[data,right=5mm of fine] (compare) {Comparació\\scratch / frozen / fine-tuned};
-    \draw[arrow] (source) -- (pretrain);
-    \draw[arrow] (pretrain) -- (weights);
-    \draw[arrow] (weights.south) |- (freeze.east);
-    \draw[arrow] (target) -- (fine);
-    \draw[arrow] (freeze) -- (fine);
-    \draw[arrow] (fine) -- (compare);
-    \node[font=\scriptsize,align=center,text width=12cm,below=5mm of compare] {La transferència només s'executa quan arquitectura, predictors, unitats i objectiu són compatibles.};
-  \end{tikzpicture}
-  \caption{Esquema del procés d'aprenentatge per transferència amb les tres fases: pre-entrenament amb dades del domini font, congelació de les capes inicials i fine-tuning de les capes finals amb dades del domini objectiu.}
-  \label{fig:transfer_learning_esquema}
-\end{figure}
-
-\subsection{Taxonomia d'estratègies d'aprenentatge per transferència}
-\label{subsec:taxonomia_transfer}
-
-La literatura distingeix diverses estratègies d'aprenentatge per transferència segons què es transfereix i com es transfereix. Les més rellevants per a aquest TFM són les tres següents.
-
-La primera és l'\textbf{extracció de característiques} (\emph{feature extraction}), que consisteix a utilitzar les capes inicials d'un model pre-entrenat en el domini font com a extractor de característiques fixes, i entrenar només les capes finals (el cap de predicció) amb les dades del domini objectiu. Aquesta estratègia és adequada quan el domini objectiu té molt poques dades, perquè redueix el nombre de paràmetres a entrenar i evita el sobreajustament.
-
-La segona és el \textbf{fine-tuning}, que consisteix a inicialitzar el model amb els pesos apresos en el domini font i re-entrenar algunes o totes les capes amb les dades del domini objectiu, utilitzant una taxa d'aprenentatge més baixa per no destruir el coneixement après. Aquesta estratègia és adequada quan el domini objectiu té prou dades per ajustar els pesos sense sobreajustar, i generalment obté millors resultats que l'extracció de característiques.
-
-La tercera és l'\textbf{adaptació de domini} (\emph{domain adaptation}), que consisteix a alinear les distribucions de les característiques del domini font i del domini objectiu, de manera que el model après en el domini font sigui directament aplicable al domini objectiu. Aquesta estratègia és especialment útil quan els dos dominis tenen distribucions molt diferents de les característiques, però comparteixen la mateixa tasca.
-
-A la taula \ref{tab:taxonomia_transfer} es resumeixen les tres estratègies, amb els seus avantatges, inconvenients i condicions d'aplicació.
-
-\begin{table}[!htbp]
+L'etiqueta només es calcula quan hi ha informació vàlida per a les quatre setmanes futures. Les variables contemporànies de casos i defuncions poden formar part dels predictors perquè són conegudes a l'instant $t$; les dades de $t+1$ a $t+4$ només intervenen en l'etiqueta. Per tant, no hi ha solapament entre informació d'entrada i informació futura de l'objectiu.
+	
+	\begin{table}[!htbp]
 	\centering
 	\small
-	\caption{Comparació de les tres estratègies principals d'aprenentatge per transferència.}
-	\label{tab:taxonomia_transfer}
-	\begin{tabular}{|p{2.5cm}|p{3.5cm}|p{3.5cm}|p{3cm}|}
-		\hline
-		\textbf{Estratègia} & \textbf{Què es transfereix} & \textbf{Quan és adequada} & \textbf{Risc principal} \\
-		\hline
-		Extracció de característiques & Capes inicials congelades & Molt poques dades al domini objectiu & El model pot no adaptar-se a les particularitats del domini objectiu \\
-		\hline
-		Fine-tuning & Tots els pesos, amb learning rate baix & Prou dades al domini objectiu & Sobreajustament o destrucció del coneixement après \\
-		\hline
-		Adaptació de domini & Distribucions de característiques & Distribucions molt diferents entre dominis & Complexitat addicional i risc d'alinear malament \\
-		\hline
-	\end{tabular}
-\end{table}
-
-En aquest TFM no es pressuposa que una estratègia sigui superior abans de mesurar-la. Per a grip A es comparen entrenament des de zero, encoder congelat i fine-tuning complet. La disponibilitat i granularitat de les dades de grip espanyola i hantavirus s'avaluen separadament, perquè no es pot assumir que aquests dominis tinguin prou observacions ni que siguin compatibles amb la mateixa finestra temporal.
-
-\subsection{Formulació matemàtica del fine-tuning}
-\label{subsec:formulacio_finetuning}
-
-Suposem que tenim un model $f_\theta$ amb paràmetres $\theta$ que s'ha pre-entrenat amb el domini font, i que volem adaptar-lo al domini objectiu. El model es pot descompondre en dues parts: un \textbf{encoder} $g_\phi$ amb paràmetres $\phi$ que transforma l'entrada en una representació latent, i un \textbf{cap de predicció} $h_\psi$ amb paràmetres $\psi$ que transforma la representació latent en la predicció final:
-
-\[
-f_\theta(x) = h_\psi(g_\phi(x))
-\]
-
-En el fine-tuning, els paràmetres de l'encoder s'inicialitzen amb els valors apresos en el domini font ($\phi \leftarrow \phi_S$) i s'actualitzen durant l'entrenament amb el domini objectiu, mentre que els paràmetres del cap de predicció s'inicialitzen aleatòriament o amb els valors del domini font i també s'actualitzen. La funció objectiu del fine-tuning és:
-
-\[
-\mathcal{L}_{\text{fine-tune}}(\phi, \psi) = \sum_{i=1}^{n_T} l\left(y_i^T, h_\psi(g_\phi(x_i^T))\right) + \lambda \|\phi - \phi_S\|^2
-\]
-
-on $n_T$ és el nombre d'observacions del domini objectiu, $l$ és la funció de pèrdua (per exemple, l'error quadràtic), i el terme $\lambda \|\phi - \phi_S\|^2$ és un terme de regularització que penalitza les desviacions grans dels paràmetres de l'encoder respecte als valors apresos en el domini font. Aquest terme, que s'anomena \emph{regularització L2 cap al model font}, és equivalent a utilitzar una taxa d'aprenentatge més baixa per a l'encoder que per al cap de predicció, i ajuda a preservar el coneixement après en el domini font.
-
-En una implementació pràctica es poden emprar taxes d'aprenentatge diferenciades per a l'encoder i el cap. Aquesta opció és una estratègia general de fine-tuning, però no s'ha de confondre amb una penalització L2 explícita ni atribuir-la a una execució concreta si no consta als paràmetres i als registres d'entrenament. La configuració efectiva aplicada en aquest TFM es descriu a la subsecció \ref{subsec:implementacio_transfer_efectiva}.
-
-\subsection{Algorisme de fine-tuning}
-\label{subsec:algorisme_finetuning}
-
-L'algorisme de fine-tuning que s'utilitza en aquest TFM es pot resumir de la manera següent:
-
-\begin{algorithm}[H]
-	\caption{Fine-tuning: algorisme d'adaptació al domini objectiu}
-	\label{alg:finetuning}
-	\begin{algorithmic}[1]
-		\REQUIRE Model pre-entrenat $f_{\theta_S} = h_{\psi_S} \circ g_{\phi_S}$ amb el domini font, conjunt de dades del domini objectiu $D_T = \{(x_i^T, y_i^T)\}_{i=1}^{n_T}$, nombre d'èpoques $E$, taxes d'aprenentatge $\eta_\phi$ (encoder) i $\eta_\psi$ (cap)
-		\ENSURE Model adaptat $f_{\theta_T}$
-		\STATE Inicialitza l'encoder amb els pesos apresos: $\phi \leftarrow \phi_S$
-		\STATE Inicialitza el cap de predicció amb els pesos apresos o aleatòriament: $\psi \leftarrow \psi_S$ o $\psi \leftarrow \text{random}$
-		\STATE Congela opcionalment les primeres $k$ capes de l'encoder (per a l'extracció de característiques)
-		\FOR{$e = 1$ \TO $E$}
-		\FOR{cada batch $(X_b, Y_b)$ de $D_T$}
-		\STATE Calcula les representacions latents: $Z_b = g_\phi(X_b)$
-		\STATE Calcula les prediccions: $\hat{Y}_b = h_\psi(Z_b)$
-		\STATE Calcula la pèrdua: $\mathcal{L} = l(Y_b, \hat{Y}_b)$
-		\STATE Retropropaga el gradient respecte a $\phi$ i $\psi$
-		\STATE Actualitza l'encoder amb la taxa petita: $\phi \leftarrow \phi - \eta_\phi \cdot \nabla_\phi \mathcal{L}$
-		\STATE Actualitza el cap amb la taxa gran: $\psi \leftarrow \psi - \eta_\psi \cdot \nabla_\psi \mathcal{L}$
-		\ENDFOR
-		\STATE Avalua el model en un conjunt de validació del domini objectiu
-		\STATE Aplica early stopping si la pèrdua de validació no millora durant $P$ èpoques
-		\ENDFOR
-		\RETURN Model adaptat $f_{\theta_T} = h_\psi \circ g_\phi$
-	\end{algorithmic}
-\end{algorithm}
-
-La diferència principal respecte a l'entrenament des de zero és que l'encoder s'inicialitza amb els pesos apresos en el domini font, i que s'utilitzen taxes d'aprenentatge diferenciades per a l'encoder i el cap. A més, sovint es congelen les primeres capes de l'encoder (les que capturen patrons més genèrics) i es fine-tunen només les capes més profundes (les que capturen patrons més específics del domini), la qual cosa redueix encara més el risc de sobreajustament.
-
-\subsection{Exemple de càlcul}
-\label{subsec:exemple_transfer}
-
-Per il·lustrar el funcionament del fine-tuning, considerem un exemple simplificat amb un model lineal. Suposem que el domini font és una regressió lineal amb dos paràmetres $\theta_S = (w_S, b_S) = (2.0, 1.0)$, apresa amb moltes dades. El domini objectiu té molt poques dades: tres observacions $(x_1, y_1) = (1, 3)$, $(x_2, y_2) = (2, 5)$ i $(x_3, y_3) = (3, 7)$. Volem adaptar el model al domini objectiu amb fine-tuning, utilitzant una taxa d'aprenentatge $\eta = 0.01$ i una funció de pèrdua d'error quadràtic.
-
-El model inicial, amb els pesos del domini font, prediu $\hat{y} = 2x + 1$. Les prediccions per a les tres observacions són $\hat{y}_1 = 3$, $\hat{y}_2 = 5$ i $\hat{y}_3 = 7$, que coincideixen exactament amb les etiquetes. En aquest cas, el model del domini font ja és òptim per al domini objectiu, i el fine-tuning no canviaria els pesos. Aquest és un cas trivial, però il·lustra que el fine-tuning parteix d'un bon punt d'inicialització.
-
-Considerem ara un cas més realista, en què el domini font i el domini objectiu difereixen lleugerament. Suposem que el domini font té $\theta_S = (2.0, 1.0)$ i que el domini objectiu té tres observacions $(x_1, y_1) = (1, 3.5)$, $(x_2, y_2) = (2, 5.5)$ i $(x_3, y_3) = (3, 7.5)$, que corresponen a una relació $y = 2x + 1.5$. El model inicial prediu $\hat{y}_1 = 3$, $\hat{y}_2 = 5$ i $\hat{y}_3 = 7$, amb errors de $0.5$, $0.5$ i $0.5$ respectivament. La pèrdua inicial és:
-
-\[
-\mathcal{L}_0 = \frac{1}{3}\left[(0.5)^2 + (0.5)^2 + (0.5)^2\right] = 0.25
-\]
-
-Els gradients de la pèrdua respecte a $w$ i $b$ són:
-
-\[
-\frac{\partial \mathcal{L}}{\partial w} = \frac{2}{3}\sum_{i=1}^{3} (\hat{y}_i - y_i) x_i = \frac{2}{3}\left[(-0.5)(1) + (-0.5)(2) + (-0.5)(3)\right] = -2.0
-\]
-
-\[
-\frac{\partial \mathcal{L}}{\partial b} = \frac{2}{3}\sum_{i=1}^{3} (\hat{y}_i - y_i) = \frac{2}{3}\left[(-0.5) + (-0.5) + (-0.5)\right] = -1.0
-\]
-
-Amb una taxa d'aprenentatge $\eta = 0.01$, els pesos actualitzats són:
-
-\[
-w \leftarrow 2.0 - 0.01 \cdot (-2.0) = 2.02, \qquad b \leftarrow 1.0 - 0.01 \cdot (-1.0) = 1.01
-\]
-
-Després d'una iteració, el model prediu $\hat{y}_1 = 2.02 \cdot 1 + 1.01 = 3.03$, $\hat{y}_2 = 2.02 \cdot 2 + 1.01 = 5.05$ i $\hat{y}_3 = 2.02 \cdot 3 + 1.01 = 7.07$, amb errors més petits. La pèrdua ha disminuït de $0.25$ a aproximadament $0.20$. Aquest procés es repeteix durant diverses èpoques fins que la pèrdua convergeix o fins que s'aplica early stopping.
-
-En un model real com una LSTM o un Transformer, el procés és anàleg, però amb milers o milions de paràmetres en lloc de dos, i amb una funció de pèrdua més complexa. La diferència principal és que en el fine-tuning, la taxa d'aprenentatge de l'encoder és molt més petita que la del cap, de manera que l'encoder s'ajusta lentament i preserva el coneixement après en el domini font, mentre que el cap s'ajusta ràpidament a les particularitats del domini objectiu.
-
-\subsection{Aplicació a malalties amb poques dades}
-\label{subsec:aplicacio_malalties}
-
-En aquest TFM, l'aprenentatge per transferència s'aplica a tres malalties amb poques dades: la grip A, la grip espanyola i l'hantavirus. Cadascuna té característiques diferents que fan que l'estratègia de transferència sigui més o menys adequada.
-
-\subsubsection{Grip A}
-
-La grip A és una malaltia respiratòria causada pel virus de la grip A, que causa brots estacionals cada any i ocasionalment pandèmies (com la grip espanyola de 1918, la grip asiàtica de 1957 o la grip de Hong Kong de 1968). Les dades disponibles sobre la grip A són abundants en països desenvolupats, però escasses en països de baixos ingressos. A més, la grip A té una dinàmica temporal molt similar a la COVID-19 (brots estacionals, transmissió per aerosols, afectació de població vulnerable), cosa que fa que el transfer learning des de COVID-19 sigui especialment adequat. En aquest TFM s'utilitzen dades de vigilància de la grip A de l'OMS i dels centres de control de malalties (CDC) per avaluar el rendiment del transfer learning.
-
-\subsubsection{Grip espanyola}
-
-La grip espanyola és la pandèmia de grip de 1918, causada pel virus H1N1, que va causar entre 50 i 100 milions de morts a tot el món. Les dades disponibles sobre la grip espanyola són molt escasses i provenen principalment de registres històrics, que tenen una granularitat i una qualitat molt inferiors a les dades actuals. Malgrat aquestes limitacions, la grip espanyola és un cas d'estudi interessant perquè permet avaluar la capacitat del transfer learning de generalitzar a partir de dades històriques, i perquè la seva dinàmica (onades successives, afectació de població jove i gran, etc.) és similar a la de la COVID-19.
-
-\subsubsection{Hantavirus}
-
-L'hantavirus és un virus transmès per rosegadors que causa la síndrome pulmonar per hantavirus (HPS) i la febre hemorràgica amb síndrome renal (HFRS). Tot i que no és una malaltia respiratòria de transmissió humana com la COVID-19 o la grip, comparteix algunes característiques amb la COVID-19 (afectació pulmonar, gravetat variable, brots esporàdics) que fan que el transfer learning sigui parcialment aplicable. En aquest TFM s'utilitza l'hantavirus com a cas d'estudi per avaluar la capacitat del transfer learning de generalitzar a malalties amb mecanismes de transmissió diferents, i per identificar les limitacions de l'enfocament.
-
-A la taula \ref{tab:aplicacio_transfer} es resumeixen les característiques de les tres malalties i l'estratègia de transferència emprada en cada cas.
-
-\begin{table}[!htbp]
-\centering
-\small
-\caption{Disponibilitat de dades i estat experimental de les malalties objectiu.}
-\label{tab:aplicacio_transfer}
-\begin{tabular}{|p{2.3cm}|p{4.5cm}|p{5.5cm}|}
-\hline
-\textbf{Malaltia} & \textbf{Dades disponibles} & \textbf{Estat de l'experiment} \\
-\hline
-Grip A & Sèrie setmanal internacional de casos confirmats OWID, amb cobertura de múltiples països des de 2009. & Experiment temporal completat amb scratch, encoder congelat i fine-tuning complet. \\
-\hline
-Grip espanyola & Defuncions geocodificades de Chicago, sectors censals i clima setmanal; set setmanes epidemiològiques i cens de 1920. & No entrenat: la finestra temporal és inferior a la seqüència d'entrada i les covariables censals són posteriors al brot. \\
-\hline
-Hantavirus & Dades europees principalment anuals, amb setmanes absents. & No entrenat: no hi ha una sèrie setmanal contínua compatible amb el protocol temporal. \\
-\hline
-\end{tabular}
-\end{table}
-
-\subsection{Comparació entre entrenament des de zero i transfer learning}
-\label{subsec:comparacio_zero_transfer}
-
-Per a grip A s'han comparat tres estratègies amb el mateix conjunt de dades i la mateixa partició temporal: entrenament des de zero (\emph{scratch}), encoder congelat (\emph{frozen encoder}) i ajustament complet (\emph{full fine-tuning}). S'han afegit dos predictors de referència no neuronals: persistència i mitjana de les quatre setmanes prèvies. Les mètriques s'han calculat sobre el mateix conjunt de test.
-
-La millora relativa d'una estratègia de transferència respecte de l'entrenament des de zero es calcula com:
-
-\[
-\text{Millora relativa} =
-\frac{M_{\text{zero}}-M_{\text{transfer}}}{M_{\text{zero}}}\times 100\%,
-\]
-
-on $M$ és una mètrica d'error, com ara MAE o RMSE. Un valor positiu indica una reducció de l'error. Aquesta comparació s'interpreta conjuntament amb els predictors de referència, ja que una millora respecte de scratch no implica necessàriament superar un model simple de persistència.
-
-No s'ha repetit el mateix protocol per a grip espanyola ni hantavirus, perquè les dades disponibles no permeten construir una partició temporal comparable. Per tant, les conclusions quantitatives d'aquesta metodologia es limiten a grip A.
-
-
-\subsection{Configuració específica en aquest TFM}
-\label{subsec:configuracio_transfer}
-
-En aquest TFM, el transfer learning s'aplica amb la implementació de \texttt{PyTorch}, utilitzant els models LSTM i Transformer descrits a la secció \ref{sec:models_prediccio} com a models base. El procés té tres fases. La primera és el pre-entrenament del model amb les dades de COVID-19, que s'ha dut a terme a la secció anterior i que produeix un model amb paràmetres $\theta_S$. La segona és la congelació de les capes inicials de l'encoder (les primeres $k$ capes, amb $k \in \{1, 2\}$), que capturen patrons genèrics de la dinàmica epidèmica. La tercera és el fine-tuning de les capes restants de l'encoder i del cap de predicció amb les dades del domini objectiu, utilitzant una taxa d'aprenentatge $\eta_\phi = 10^{-4}$ per a l'encoder i $\eta_\psi = 10^{-3}$ per al cap, amb early stopping i un màxim de 50 èpoques.
-
-Per a cada malaltia objectiu, es comparen tres configuracions: entrenament des de zero, transfer learning amb congelació de l'encoder, i transfer learning amb fine-tuning complet. Els resultats d'aquesta comparació es presenten al capítol de resultats, on s'analitza el guany del transfer learning en cada cas i es discuteixen les implicacions per a la predicció de gravetat de malalties amb poques dades.
-
-\section{Interpretabilitat amb SHAP}
-\label{sec:interpretabilitat_tecnic}
-
-La interpretabilitat dels models predictius és un requisit cada cop més exigent en l'àmbit de la salut pública, perquè les decisions basades en models opacs poden tenir conseqüències ètiques i pràctiques significatives. En aquest TFM, la interpretabilitat no és un afegit opcional sinó un requisit de disseny: l'objectiu no és només predir la gravetat d'un brot, sinó també explicar quins factors (climàtics, socioeconòmics o sanitaris) hi contribueixen i en quina mesura. Per abordar-ho, s'utilitza SHAP (\emph{SHapley Additive exPlanations}), un marc teòric i un conjunt d'algorismes que assigna a cada variable una contribució a la predicció, basant-se en els valors de Shapley de la teoria de jocs cooperatius. Aquesta secció descriu els fonaments teòrics, les variants, els algorismes, un exemple de càlcul i la configuració específica en aquest TFM.
-
-\subsection{Fonaments teòrics: els valors de Shapley}
-\label{subsec:shapley_fonaments}
-
-Els valors de Shapley provenen de la teoria de jocs cooperatius i van ser proposats per Lloyd Shapley el 1953 com una manera de repartir de manera justa el benefici d'una coalició entre els seus membres. Formalment, donat un joc amb un conjunt de jugadors $F = \{1, 2, \ldots, p\}$ i una funció característica $v: 2^F \rightarrow \mathbb{R}$ que assigna un valor a cada subconjunt de jugadors (amb $v(\emptyset) = 0$), el valor de Shapley del jugador $i$ es defineix com:
-
-\[
-\phi_i(v) = \sum_{S \subseteq F \setminus \{i\}} \frac{|S|!\,(|F|-|S|-1)!}{|F|!} \left[ v(S \cup \{i\}) - v(S) \right]
-\]
-
-La interpretació és la següent: per a cada possible subconjunt $S$ de jugadors que no inclou $i$, es calcula la contribució marginal d'afegir $i$ a la coalició $S$, és a dir, $v(S \cup \{i\}) - v(S)$. Aquesta contribució marginal es pondera pel nombre de maneres en què es pot formar la coalició $S$ abans d'afegir $i$ (el factor $|S|!\,(|F|-|S|-1)!/|F|!$), i es fa la mitjana sobre totes les coalicions possibles. El resultat és una assignació única de contribucions que satisfà quatre propietats fonamentals:
-
-L'\textbf{eficiència} garanteix que la suma de les contribucions de tots els jugadors és igual al valor total del joc: $\sum_{i \in F} \phi_i(v) = v(F)$. La \textbf{simetria} garanteix que dos jugadors que contribueixen de la mateixa manera a totes les coalicions reben la mateixa contribució. El \textbf{jouer nul} garanteix que un jugador que no aporta res a cap coalició rep una contribució zero. I la \textbf{additivitat} garanteix que si dos jocs es combinen, les contribucions es poden sumar.
-
-En el context del machine learning, els "jugadors" són les variables del model, el "joc" és la predicció, i el valor $v(S)$ és la predicció del model quan només es consideren les variables del subconjunt $S$. El valor de Shapley $\phi_i$ representa, doncs, la contribució de la variable $i$ a la predicció, mesurada com la mitjana de les seves contribucions marginals sobre totes les coalicions possibles de variables.
-
-\subsection{Propietats de les explicacions SHAP}
-\label{subsec:propietats_shap}
-
-El que distingeix SHAP d'altres mètodes d'interpretabilitat és que les seves contribucions satisfan tres propietats formals que garanteixen que l'explicació sigui fidel al model i que les atribucions no siguin arbitràries. La primera és la \textbf{precisió local} (\emph{local accuracy}), que garanteix que la suma de les contribucions de totes les variables més un valor base és igual a la predicció del model per a la instància considerada:
-
-\[
-\sum_{i=1}^{p} \phi_i = f(x) - \mathbb{E}[f(X)]
-\]
-
-on $\mathbb{E}[f(X)]$ és la predicció mitjana del model sobre el conjunt de dades de referència (el valor base). La segona és l'\textbf{absència} (\emph{missingness}), que garanteix que una variable que no té cap efecte sobre la predicció (perquè el seu valor és nul o no s'ha inclòs) té una contribució SHAP de zero. La tercera és la \textbf{consistència} (\emph{consistency}), que garanteix que si en un model modificat una variable contribueix més (o igual) a la predicció que en el model original, el seu valor SHAP no pot disminuir. Aquestes tres propietats són les que fan que SHAP sigui considerat un mètode d'interpretabilitat teòricament sòlid, a diferència d'altres tècniques que no ofereixen aquestes garanties.
-
-\subsection{Variants de SHAP}
-\label{subsec:variants_shap}
-
-El càlcul exacte dels valors de Shapley requereix avaluar $2^p$ coalicions, cosa que és computacionalment inviable quan el nombre de variables $p$ és gran. Per això, s'han desenvolupat diverses variants que aproximen els valors de Shapley de manera eficient, cadascuna adaptada a un tipus de model. En aquest TFM s'utilitzen tres variants.
-
-\subsubsection{TreeSHAP}
-
-TreeSHAP és una variant de SHAP específica per a models basats en arbres (XGBoost i Random Forest) que calcula els valors de Shapley de manera exacta i en temps polinòmic, aprofitant l'estructura dels arbres. L'algorisme recorre l'arbre per a cada instància i calcula les contribucions de cada variable tenint en compte els camins possibles i les proporcions de mostres que cauen a cada branca. La complexitat de TreeSHAP és $O(T \cdot L \cdot D^2)$ per a un arbre amb $T$ fulles, $L$ variables i $D$ profunditat, que és molt més eficient que el càlcul exacte de Shapley.
-
-L'algorisme de TreeSHAP es pot resumir de la manera següent:
-
-\begin{algorithm}[H]
-	\caption{TreeSHAP: càlcul de valors SHAP per a un arbre}
-	\label{alg:treeshap}
-	\begin{algorithmic}[1]
-		\REQUIRE Arbre $T$, instància $x$, conjunt de dades de referència $D$
-		\ENSURE Valors SHAP $\phi_i$ per a cada variable $i$
-		\STATE Inicialitza $\phi_i = 0$ per a tot $i$
-		\STATE Recorre l'arbre des de l'arrel fins a la fulla que correspon a $x$
-		\FOR{cada node intern $v$ del camí}
-		\STATE Sigui $j$ la variable del split de $v$ i $s$ el llindar
-		\STATE Sigui $S_v$ el conjunt de mostres de referència que arriben a $v$
-		\STATE Sigui $S_{v,L}$ i $S_{v,R}$ els subconjunts que cauen a les branques esquerra i dreta
-		\STATE Calcula la contribució de la variable $j$ en aquest node:
-		\STATE \quad $\phi_j \leftarrow \phi_j + \frac{|S_{v,L}|}{|S_v|} \left[ f(S_{v,R}) - f(S_{v,L}) \right]$
-		\STATE Propaga recursivament als fills
-		\ENDFOR
-		\RETURN $\phi$
-	\end{algorithmic}
-\end{algorithm}
-
-\subsubsection{DeepSHAP}
-
-DeepSHAP és una variant de SHAP per a xarxes neuronals profundes (LSTM i Transformer) que aproxima els valors de Shapley mitjançant una combinació de \emph{DeepLIFT} i retropropagació de les contribucions. La idea és descompondre la predicció del model en contribucions de cada neurona, i després agregar aquestes contribucions per variable. DeepSHAP és més ràpid que KernelSHAP però menys exacte, i la seva fidelitat depèn de la qualitat de l'aproximació de DeepLIFT.
-
-\subsubsection{KernelSHAP}
-
-KernelSHAP és una variant \emph{model-agnostic} que aproxima els valors de Shapley mitjançant una regressió lineal ponderada sobre un conjunt de coalicions mostrejades. L'algorisme genera un conjunt de coalicions aleatòries, avalua el model per a cada coalició, i ajusta una regressió lineal amb pesos que reflecteixen la probabilitat de cada coalició. KernelSHAP és més lent que TreeSHAP i DeepSHAP, però és aplicable a qualsevol model i proporciona una aproximació raonable dels valors de Shapley quan el nombre de variables no és massa gran.
-
-L'algorisme de KernelSHAP es pot resumir de la manera següent:
-
-\begin{algorithm}[H]
-	\caption{KernelSHAP: aproximació de valors SHAP per a qualsevol model}
-	\label{alg:kernelshap}
-	\begin{algorithmic}[1]
-		\REQUIRE Model $f$, instància $x$, nombre de coalicions $M$, funció de kernel $\pi$
-		\ENSURE Valors SHAP aproximats $\hat{\phi}_i$
-		\STATE Genera $M$ coalicions $z_1, \ldots, z_M \in \{0,1\}^p$ (on $z_{m,i} = 1$ indica que la variable $i$ està present)
-		\FOR{$m = 1$ \TO $M$}
-		\STATE Construeix la instància $x_m$ substituint les variables absents per valors del conjunt de referència
-		\STATE Avalua el model: $v_m = f(x_m)$
-		\STATE Calcula el pes de la coalició: $\pi_m = \frac{p-1}{\binom{p}{|z_m|} |z_m| (p - |z_m|)}$
-		\ENDFOR
-		\STATE Ajusta una regressió lineal ponderada: $\min_{\phi} \sum_{m=1}^{M} \pi_m (v_m - \phi_0 - \sum_{i} z_{m,i} \phi_i)^2$
-		\RETURN $\hat{\phi}$
-	\end{algorithmic}
-\end{algorithm}
-
-\subsection{Exemple de càlcul}
-\label{subsec:exemple_shap}
-
-Per il·lustrar el càlcul dels valors de Shapley, considerem un exemple trivial amb tres variables i una funció additiva $f(x_1, x_2, x_3) = 2 x_1 + 3 x_2 + x_3$. Suposem que la instància a explicar és $x = (1, 2, 3)$, de manera que $f(x) = 2 \cdot 1 + 3 \cdot 2 + 1 \cdot 3 = 2 + 6 + 3 = 11$, i que el valor base (predicció mitjana sobre el conjunt de referència) és $f(\emptyset) = 0$.
-
-Per a la variable 1, hi ha quatre coalicions possibles de les altres variables: $S = \emptyset$, $S = \{2\}$, $S = \{3\}$ i $S = \{2, 3\}$. Per a cada coalició, calculem la contribució marginal d'afegir la variable 1:
-
-Per a $S = \emptyset$: $v(\{1\}) - v(\emptyset) = 2 - 0 = 2$, i el pes és $0!\,2!/3! = 2/6 = 1/3$. Contribució: $2 \cdot 1/3 = 2/3$.
-
-Per a $S = \{2\}$: $v(\{1,2\}) - v(\{2\}) = 8 - 6 = 2$, i el pes és $1!\,1!/3! = 1/6$. Contribució: $2 \cdot 1/6 = 1/3$.
-
-Per a $S = \{3\}$: $v(\{1,3\}) - v(\{3\}) = 5 - 3 = 2$, i el pes és $1/6$. Contribució: $1/3$.
-
-Per a $S = \{2,3\}$: $v(\{1,2,3\}) - v(\{2,3\}) = 11 - 9 = 2$, i el pes és $2!\,0!/3! = 2/6 = 1/3$. Contribució: $2/3$.
-
-Sumant: $\phi_1 = 2/3 + 1/3 + 1/3 + 2/3 = 2$. Efectivament, el valor de Shapley de la variable 1 és 2, que coincideix amb el seu coeficient a la funció.
-
-De manera anàloga, per a la variable 2 s'obté $\phi_2 = 6$ (coeficient 3 multiplicat per $x_2 = 2$), i per a la variable 3 s'obté $\phi_3 = 3$ (coeficient 1 multiplicat per $x_3 = 3$). La suma és $\phi_1 + \phi_2 + \phi_3 = 2 + 6 + 3 = 11 = f(x) - f(\emptyset)$, que verifica la propietat de precisió local.
-
-En un model real com XGBoost o un Transformer, les contribucions no són tan evidents perquè la funció no és additiva, però el principi és el mateix: cada variable rep una contribució que reflecteix la seva importància marginal sobre totes les coalicions possibles, i la suma de les contribucions és igual a la predicció menys el valor base.
-
-\subsection{Visualitzacions i interpretació}
-\label{subsec:visualitzacions_shap}
-
-Els valors SHAP es poden visualitzar de diverses maneres, cadascuna adequada per a un tipus d'anàlisi. El \textbf{summary plot} de tipus \emph{beeswarm} mostra la distribució de les contribucions de cada variable per a totes les instàncies, ordenades per importància global (mitjana del valor absolut de $\phi_i$). Cada punt representa una instància, la seva posició horitzontal indica la contribució SHAP i el seu color indica el valor de la variable, la qual cosa permet detectar relacions no lineals (per exemple, si valors baixos de temperatura tenen contribucions positives grans). El \textbf{dependence plot} mostra la relació entre el valor d'una variable i la seva contribució SHAP, i és útil per detectar no-linealitats i interaccions amb altres variables. El \textbf{force plot} o \textbf{waterfall plot} explica una predicció individual, mostrant com cada variable empeny la predicció per sobre o per sota del valor base.
-
-A la figura \ref{fig:shap_exemples} es mostren exemples d'aquestes tres visualitzacions per al model XGBoost entrenat en aquest TFM.
-
-\begin{figure}[!htbp]
-  \centering
-  \begin{tikzpicture}[font=\scriptsize]
-    % Summary / beeswarm schematic
-    \begin{scope}[xshift=0cm]
-      \node[font=\small\bfseries] at (1.75,2.15) {Summary plot};
-      \draw[->] (0,0) -- (3.4,0) node[right] {SHAP};
-      \foreach \y/\name in {1.55/Temperatura,1.0/PIB pc,0.45/Humitat}
-        {\node[anchor=east] at (-0.05,\y) {\name};}
-      \foreach \x/\y in {0.5/1.55,1.3/1.55,2.0/1.55,0.8/1.0,1.65/1.0,2.6/1.0,0.7/0.45,1.5/0.45,2.3/0.45}
-        {\fill[blue!55] (\x,\y) circle (1.2pt);}
-      \draw[dashed,gray] (1.5,-0.05) -- (1.5,1.85);
-    \end{scope}
-    % Dependence schematic
-    \begin{scope}[xshift=4.1cm]
-      \node[font=\small\bfseries] at (1.7,2.15) {Dependence plot};
-      \draw[->] (0,0) -- (3.3,0) node[right] {Valor};
-      \draw[->] (0,0) -- (0,1.85) node[above] {SHAP};
-      \foreach \x/\y in {0.4/0.35,0.8/0.55,1.1/0.7,1.5/0.9,1.9/1.15,2.3/1.35,2.8/1.5}
-        {\fill[teal!70] (\x,\y) circle (1.4pt);}
-    \end{scope}
-    % Force / waterfall schematic
-    \begin{scope}[xshift=8.2cm]
-      \node[font=\small\bfseries] at (1.6,2.15) {Force / waterfall};
-      \draw[->] (0,0.2) -- (3.2,0.2) node[right] {Predicció};
-      \draw[fill=red!25,draw=red!60] (0.6,0.45) rectangle (1.35,0.8);
-      \draw[fill=blue!25,draw=blue!60] (1.35,0.45) rectangle (2.4,0.8);
-      \node[above] at (0.95,0.8) {+};
-      \node[above] at (1.9,0.8) {$-$};
-      \node[below] at (1.5,0.2) {Valor base};
-    \end{scope}
-    \node[font=\tiny,text=gray!75!black] at (6.0,-0.65) {Esquema conceptual; no representa observacions ni resultats del TFM.};
-  \end{tikzpicture}
-  \caption{Esquemes conceptuals de visualitzacions SHAP: summary plot, dependence plot i force plot.}
-  \label{fig:shap_exemples}
-\end{figure}
-
-\subsection{Configuració específica en aquest TFM}
-\label{subsec:configuracio_shap}
-
-En aquest TFM, SHAP s'aplica a tots els models entrenats, amb les variants adequades a cada tipus de model. Per a XGBoost i Random Forest s'utilitza \texttt{shap.TreeExplainer}, que calcula els valors exactes en temps polinòmic. Per a LSTM i Transformer s'utilitza \texttt{shap.DeepExplainer}, que aproxima els valors mitjançant DeepLIFT. Addicionalment, per verificar la consistència dels resultats, s'utilitza \texttt{shap.KernelExplainer} amb 500 coalicions sobre un subconjunt de 100 instàncies.
-
-Els paràmetres específics són: per a TreeSHAP, el conjunt de dades de referència és el conjunt d'entrenament complet (o una mostra representativa de 1.000 instàncies si el conjunt és molt gran); per a DeepSHAP, el conjunt de referència és una mostra de 100 instàncies; per a KernelSHAP, el nombre de coalicions és 500 i el nombre d'instàncies a explicar és 100. Les visualitzacions es generen amb les funcions \texttt{shap.summary\_plot}, \texttt{shap.dependence\_plot} i \texttt{shap.force\_plot}, i es guarden com a imatges PNG d'alta resolució al repositori del projecte.
-
-\section{Validació temporal i geogràfica}
-\label{sec:validacio_tecnica}
-
-L'avaluació dels models predictius en epidemiologia no pot limitar-se a una partició aleatòria entre entrenament i test, perquè aquesta partició assumeix que les observacions són intercanviables i que la distribució de les dades no canvia al llarg del temps ni entre regions. En el context d'una pandèmia, aquestes suposicions són clarament falses: les dades canvien al llarg del temps (noves variants, canvis en la notificació, vacunació) i entre regions (diferències socioeconòmiques, climàtiques i de capacitat de resposta). Per això, en aquest TFM s'implementen dos protocols de validació complementaris: la validació temporal, que avalua la capacitat de generalització al llarg del temps, i la validació geogràfica, que avalua la capacitat de generalització entre regions. Aquesta secció descriu ambdós protocols, les mètriques utilitzades, l'anàlisi de biaixos i la configuració específica en aquest TFM.
-
-\subsection{Validació temporal}
-\label{subsec:validacio_temporal}
-
-La validació temporal consisteix a dividir el conjunt de dades per anys, entrenar amb les dades dels anys anteriors i testar amb les dades dels anys posteriors. Aquesta divisió simula l'escenari real en què el model s'entrena amb dades històriques i es fa servir per predir el futur, i permet detectar si el model captura patrons estables o si, pel contrari, s'ajusta a la no-estacionarietat de les dades.
-
-En aquest TFM s'utilitzen dues estratègies de validació temporal. La primera és una \textbf{partició temporal simple}, en què s'entrena amb les dades de 2020, 2021 i 2022 i es testa amb les dades de 2023 i 2024. Aquesta partició permet avaluar el rendiment del model en un període posterior a l'entrenament, que correspon a l'escenari d'ús real del model. La segona és una \textbf{validació creuada de sèries temporals} (\emph{time series cross-validation}), implementada amb la classe \texttt{TimeSeriesSplit} de \texttt{scikit-learn}, que divideix el conjunt de dades en $K$ particions de mida creixent, de manera que cada partició s'entrena amb les dades anteriors i es testa amb les dades de la partició següent. Aquesta estratègia proporciona una estimació més robusta del rendiment del model i permet detectar si el rendiment varia molt entre períodes.
-
-Formalment, donat un conjunt de dades ordenat temporalment $D = \{(x_1, y_1), \ldots, (x_n, y_n)\}$, la validació creuada de sèries temporals amb $K$ particions genera $K$ parells d'entrenament-test $(D_{\text{train}}^k, D_{\text{test}}^k)$ per a $k = 1, \ldots, K$, on $D_{\text{train}}^k = \{(x_i, y_i) : i \le t_k\}$ i $D_{\text{test}}^k = \{(x_i, y_i) : t_k < i \le t_{k+1}\}$, amb $t_1 < t_2 < \ldots < t_K$ punts de tall que divideixen el conjunt en $K$ blocs de mida aproximadament igual. A l'algorisme \ref{alg:timeseriessplit} es mostra el pseudocodi d'aquesta estratègia.
-
-\begin{algorithm}[H]
-	\caption{Validació creuada de sèries temporals (TimeSeriesSplit)}
-	\label{alg:timeseriessplit}
-	\begin{algorithmic}[1]
-		\REQUIRE Conjunt de dades $D$ ordenat temporalment, nombre de particions $K$
-		\ENSURE $K$ parells d'entrenament-test
-		\STATE Divideix $D$ en $K+1$ blocs de mida aproximadament igual: $B_1, \ldots, B_{K+1}$
-		\FOR{$k = 1$ \TO $K$}
-		\STATE $D_{\text{train}}^k = B_1 \cup \ldots \cup B_k$
-		\STATE $D_{\text{test}}^k = B_{k+1}$
-		\STATE Retorna $(D_{\text{train}}^k, D_{\text{test}}^k)$
-		\ENDFOR
-	\end{algorithmic}
-\end{algorithm}
-
-\subsection{Validació geogràfica}
-\label{subsec:validacio_geografica}
-
-La validació geogràfica consisteix a entrenar el model amb les dades d'unes regions i testar-lo amb les dades d'una altra regió, per avaluar la capacitat de generalització entre regions. Aquesta validació és especialment important en aquest TFM perquè les dades de les diferents regions del món tenen distribucions molt diferents (per exemple, les regions amb més ingressos tenen més dades i més capacitat de notificació), i un model entrenat amb dades d'Europa i Amèrica del Nord pot tenir un rendiment molt inferior en regions com Àfrica o Àsia Sud-oriental.
-
-En aquest TFM s'utilitza l'estratègia \emph{leave-one-region-out} (LORO), que consisteix a entrenar el model amb les dades de cinc de les sis regions de l'OMS i testar-lo amb les dades de la regió restant, repetint el procés per a cada regió. Les sis regions de l'OMS són Europa, Amèrica, Àfrica, Àsia Sud-oriental, Mediterrani Oriental i Pacífic Occidental. Aquesta estratègia proporciona una estimació del rendiment del model en cada regió quan no ha vist dades d'aquella regió durant l'entrenament, i permet identificar les regions on el model té més dificultats.
-
-Formalment, donat un conjunt de dades $D = \bigcup_{r \in R} D_r$, on $R$ és el conjunt de regions i $D_r$ és el conjunt de dades de la regió $r$, la validació LORO genera $|R|$ parells d'entrenament-test $(D_{\text{train}}^r, D_{\text{test}}^r)$ per a cada $r \in R$, on $D_{\text{train}}^r = \bigcup_{r' \neq r} D_{r'}$ i $D_{\text{test}}^r = D_r$. A l'algorisme \ref{alg:loro} es mostra el pseudocodi d'aquesta estratègia.
-
-\begin{algorithm}[H]
-	\caption{Validació geogràfica leave-one-region-out (LORO)}
-	\label{alg:loro}
-	\begin{algorithmic}[1]
-		\REQUIRE Conjunt de dades $D$ amb una columna de regió, conjunt de regions $R$
-		\ENSURE $|R|$ parells d'entrenament-test
-		\FOR{$r \in R$}
-		\STATE $D_{\text{train}}^r = \bigcup_{r' \neq r} D_{r'}$
-		\STATE $D_{\text{test}}^r = D_r$
-		\STATE Retorna $(D_{\text{train}}^r, D_{\text{test}}^r)$
-		\ENDFOR
-	\end{algorithmic}
-\end{algorithm}
-
-\subsection{Mètriques d'avaluació}
-\label{subsec:metriques_avaluacio}
-
-Les mètriques que s'utilitzen per avaluar el rendiment dels models es divideixen en dues categories segons el tipus de tasca. Per a la regressió (predicció de la gravetat com a variable contínua) s'utilitzen l'\textbf{error quadràtic mitjà arrel} (RMSE), l'\textbf{error absolut mitjà} (MAE) i el \textbf{coeficient de determinació} ($R^2$), que es defineixen com:
-
-\[
-\text{RMSE} = \sqrt{\frac{1}{n} \sum_{i=1}^{n} (y_i - \hat{y}_i)^2}, \qquad
-\text{MAE} = \frac{1}{n} \sum_{i=1}^{n} |y_i - \hat{y}_i|, \qquad
-R^2 = 1 - \frac{\sum_{i=1}^{n} (y_i - \hat{y}_i)^2}{\sum_{i=1}^{n} (y_i - \bar{y})^2}
-\]
-
-on $y_i$ és el valor real, $\hat{y}_i$ és la predicció i $\bar{y}$ és la mitjana dels valors reals. El RMSE penalitza més els errors grans que el MAE, perquè eleva els errors al quadrat, i és especialment útil quan els errors grans són més costosos que els petits. El MAE és més robust a valors extrems i més fàcil d'interpretar perquè té les mateixes unitats que la variable objectiu. El $R^2$ mesura la proporció de la variància de la variable objectiu que el model és capaç d'explicar, amb valors propers a 1 que indiquen un bon ajust i valors propers a 0 (o negatius) que indiquen un mal ajust.
-
-Per a la classificació (predicció de si un brot serà greu o no) s'utilitzen l'\textbf{àrea sota la corba ROC} (AUC-ROC), el \textbf{F1-score}, la \textbf{precisió} i el \textbf{recall}. L'AUC-ROC mesura la capacitat del model de discriminar entre les dues classes, amb valors propers a 1 que indiquen una bona discriminació i valors propers a 0.5 que indiquen una discriminació equivalent a l'atzar. El F1-score és la mitjana harmònica de la precisió i el recall, i és especialment útil quan les classes estan desbalancejades:
-
-\[
-\text{Precisió} = \frac{TP}{TP + FP}, \qquad
-\text{Recall} = \frac{TP}{TP + FN}, \qquad
-F_1 = 2 \cdot \frac{\text{Precisió} \cdot \text{Recall}}{\text{Precisió} + \text{Recall}}
-\]
-
-on $TP$ són els vertaders positius, $FP$ els falsos positius i $FN$ els falsos negatius.
-
-\subsection{Intervals de confiança bootstrap}
-\label{subsec:bootstrap}
-
-Per avaluar la significança estadística de les diferències entre models, s'inclouen intervals de confiança bootstrap per a cada mètrica. El mètode bootstrap consisteix a generar $B$ mostres aleatòries amb reemplaçament del conjunt de test, calcular la mètrica per a cada mostra i obtenir els percentils 2.5 i 97.5 de la distribució de les mètriques per construir un interval de confiança del 95\%. Aquest mètode és no paramètric i no assumeix cap distribució específica de les mètriques, cosa que el fa adequat per a mètriques com l'AUC-ROC o el F1-score que no segueixen una distribució normal.
-
-Formalment, donat un conjunt de test $D_{\text{test}} = \{(x_i, y_i)\}_{i=1}^{n}$ i una mètrica $M$, el procediment és el següent:
-
-\begin{algorithm}[H]
-	\caption{Intervals de confiança bootstrap per a una mètrica}
-	\label{alg:bootstrap}
-	\begin{algorithmic}[1]
-		\REQUIRE Conjunt de test $D_{\text{test}}$, mètrica $M$, nombre de repeticions $B$
-		\ENSURE Interval de confiança del 95\% per a $M$
-		\FOR{$b = 1$ \TO $B$}
-		\STATE Genera una mostra $D_{\text{test}}^b$ de mida $n$ amb reemplaçament de $D_{\text{test}}$
-		\STATE Calcula la mètrica $M^b = M(D_{\text{test}}^b)$
-		\ENDFOR
-		\STATE Ordena les $B$ mètriques: $M^{(1)} \le M^{(2)} \le \ldots \le M^{(B)}$
-		\STATE Retorna $[M^{(\lfloor 0.025 B \rfloor)}, M^{(\lfloor 0.975 B \rfloor)}]$
-	\end{algorithmic}
-\end{algorithm}
-
-En aquest TFM s'utilitzen $B = 1000$ repeticions, que proporcionen intervals de confiança estables i amb poc cost computacional.
-
-\subsection{Anàlisi de biaixos regionals}
-\label{subsec:analisi_biaixos}
-
-A més de les mètriques globals, en aquest TFM es fa una anàlisi de biaixos regionals per identificar si el model té un rendiment sistemàticament inferior en algunes regions. Aquesta anàlisi consisteix a calcular les mètriques per a cada regió de l'OMS i per a cada grup d'ingressos del Banc Mundial (alt, mitjà-alt, mitjà-baix, baix), i comparar-les entre si. La diferència de rendiment entre regions es quantifica amb la diferència absoluta de RMSE i amb la diferència relativa:
-
-\[
-\Delta_{\text{relativa}} = \frac{\text{RMSE}_{\text{pitjor}} - \text{RMSE}_{\text{millor}}}{\text{RMSE}_{\text{millor}}} \times 100\%
-\]
-
-A més, s'aplica la prova de \textbf{Kruskal-Wallis}, que és una prova no paramètrica per comparar les distribucions de més de dues mostres independents. En aquest cas, les mostres són els errors del model en cada regió, i la hipòtesi nul·la és que les distribucions dels errors són iguals en totes les regions. Si el p-valor és inferior a 0.05, es rebutja la hipòtesi nul·la i es conclou que hi ha diferències significatives entre regions.
-
-L'estadístic de Kruskal-Wallis es defineix com:
-
-\[
-H = \frac{12}{N(N+1)} \sum_{r=1}^{R} n_r \bar{R}_r^2 - 3(N+1)
-\]
-
-on $N$ és el nombre total d'observacions, $R$ és el nombre de regions, $n_r$ és el nombre d'observacions de la regió $r$, i $\bar{R}_r$ és la mitjana dels rangs de les observacions de la regió $r$. Sota la hipòtesi nul·la, $H$ segueix una distribució $\chi^2$ amb $R-1$ graus de llibertat.
-
-\subsection{Configuració específica en aquest TFM}
-\label{subsec:configuracio_validacio}
-
-En aquest TFM, els dos protocols de validació s'apliquen de manera sistemàtica a tots els models. Per a la validació temporal, s'utilitza una partició simple (entrenament 2020-2022, test 2023-2024) i una validació creuada de sèries temporals amb $K = 5$ particions. Per a la validació geogràfica, s'utilitza LORO amb les sis regions de l'OMS. Totes les mètriques es calculen amb intervals de confiança bootstrap de 1.000 repeticions, i l'anàlisi de biaixos regionals es fa amb la prova de Kruskal-Wallis amb un nivell de significança de 0.05.
-
-Els resultats d'aquests protocols es presenten al capítol de resultats, on es comparen les mètriques dels diferents models en cada protocol i s'analitzen les diferències entre regions. Aquesta comparació permet identificar quins models són més robustos davant la no-estacionarietat temporal i les diferències regionals, i quines regions requereixen estratègies de mitigació del biaix addicionals.
-
-\section{Configuració experimental i entorn de treball}
-\label{sec:configuracio_experimental}
-
-Aquesta secció descriu la configuració experimental i l'entorn de treball emprats en aquest TFM, amb l'objectiu de garantir la reproductibilitat dels resultats i facilitar la replicació dels experiments per part d'altres investigadors. Es descriuen les eines i llibreries utilitzades, el maquinari, les estratègies de reproductibilitat, l'estructura del repositori i el protocol experimental.
-
-\subsection{Eines i llibreries}
-\label{subsec:eines_llibreries}
-
-Tota la implementació s'ha fet amb el llenguatge de programació Python 3.10 o superior, que és l'estàndard de facto en ciència de dades i machine learning, i que disposa d'un ecosistema molt ric de llibreries per a l'anàlisi de dades, el modelatge i la visualització. Les llibreries principals utilitzades són les següents.
-
-\texttt{pandas} (versió 2.0 o superior) s'utilitza per a la manipulació i l'anàlisi de dades tabulars, incloent-hi la càrrega de dades, la neteja, l'agregació, la fusió de taules i l'enginyeria de característiques. \texttt{NumPy} (versió 1.24 o superior) s'utilitza per a les operacions numèriques i matricials, i és la base de moltes de les altres llibreries. \texttt{scikit-learn} (versió 1.3 o superior) s'utilitza per als models baseline (Random Forest), les mètriques d'avaluació, la validació creuada, la imputació de valors faltants i l'escalat de variables. \texttt{XGBoost} (versió 2.0 o superior) s'utilitza per al model baseline XGBoost, amb la seva implementació optimitzada i la seva integració amb SHAP.
-
-\texttt{PyTorch} (versió 2.0 o superior) s'utilitza per a les xarxes neuronals LSTM i Transformer, per la seva flexibilitat, el seu rendiment i la seva integració amb GPU. \texttt{SHAP} (versió 0.44 o superior) s'utilitza per a la interpretabilitat, amb les variants TreeSHAP, DeepSHAP i KernelSHAP. \texttt{Matplotlib} (versió 3.7 o superior) i \texttt{Seaborn} (versió 0.13 o superior) s'utilitzen per a les visualitzacions. \texttt{tqdm} (versió 4.66 o superior) s'utilitza per a les barres de progrés durant les execucions llargues.
-
-\subsection{Maquinari}
-\label{subsec:maquinari}
-
-Els experiments s'han executat en dos entorns principals. El primer és un entorn local amb CPU (Intel Core i7 o equivalent) i 16 GB de RAM, que s'ha utilitzat per a l'anàlisi exploratòria de dades, el preprocessament i els models baseline (Random Forest i XGBoost), que no requereixen GPU i que s'executen en temps raonable en CPU. El segon és un entorn amb GPU (Google Colab o Kaggle), que s'ha utilitzat per a l'entrenament de les xarxes neuronals (LSTM i Transformer) i per a l'aplicació de DeepSHAP, que requereixen GPU per ser computacionalment viables. Les GPU utilitzades són NVIDIA Tesla T4 (Google Colab) o NVIDIA P100 (Kaggle), amb 16 GB de memòria gràfica, que són suficients per als models d'aquest TFM.
-
-\subsection{Reproductibilitat}
-\label{subsec:reproductibilitat}
-
-La reproductibilitat és un requisit fonamental en qualsevol projecte de ciència de dades, i en aquest TFM s'ha abordat amb diverses estratègies. La primera és la \textbf{fixació de llavors aleatòries} a tots els nivells: s'utilitza una llavor global \texttt{RANDOM\_STATE = 42} que es propaga a totes les llibreries (NumPy, scikit-learn, XGBoost, PyTorch), de manera que els resultats són deterministes donats els mateixos inputs i la mateixa configuració. La segona és la \textbf{fixació de versions} de les llibreries al fitxer \texttt{requirements.txt}, que especifica les versions exactes utilitzades en cada experiment, de manera que es poden reproduir els resultats instal·lant les mateixes versions. La tercera és el \textbf{registre de configuracions}, que es guarda al repositori per a cada experiment, incloent-hi els hiperparàmetres, les llavors, les mètriques i les figures generades.
-
-A més, s'utilitza \texttt{MLflow} o \texttt{Weights \& Biases} per al seguiment d'experiments, que permeten registrar automàticament els paràmetres, les mètriques i els artefactes de cada execució, i comparar diferents experiments de manera visual. Aquesta eina és especialment útil quan s'executen molts experiments amb configuracions diferents, com en la cerca d'hiperparàmetres.
-
-\subsection{Estructura del repositori}
-\label{subsec:estructura_repositori}
-
-El codi i les dades del projecte s'organitzen en un repositori de GitHub amb l'estructura següent:
-
-%\begin{verbatim}
-%	TFM/
-%	├── data/
-%	│   ├── raw/              # Dades originals (OMS, World Bank, NOAA)
-%	│   ├── interim/          # Dades intermèdies (preprocessades però no integrades)
-%	│   └── processed/        # Dades finals integrades
-%	├── notebooks/
-%	│   ├── 01_eda.ipynb      # Anàlisi exploratòria de dades
-%	│   ├── 02_preprocessing.ipynb  # Preprocessament i enginyeria de característiques
-%	│   ├── 03_models_baseline.ipynb  # Models baseline (XGBoost i Random Forest)
-%	│   ├── 04_models_advanced.ipynb  # Models avançats (LSTM i Transformer)
-%	│   ├── 05_transfer_learning.ipynb  # Aprenentatge per transferència
-%	│   ├── 06_shap.ipynb     # Interpretabilitat amb SHAP
-%	│   └── 07_validation.ipynb  # Validació temporal i geogràfica
-%	├── src/
-%	│   ├── config.py         # Configuració global (rutes, paràmetres, llavors)
-%	│   ├── data_download.py  # Descàrrega de dades
-%	│   ├── preprocessing.py  # Preprocessament i integració
-%	│   ├── models.py         # Definició i entrenament de models
-%	│   ├── evaluation.py     # Mètriques i validació
-%	│   └── interpretability.py  # SHAP i visualitzacions
-%	├── figures/              # Figures generades
-%	├── results/              # Resultats (mètriques, taules)
-%	├── requirements.txt      # Dependències del projecte
-%	└── README.md             # Documentació del projecte
-%\end{verbatim}
-
-Aquesta estructura separa el codi font (\texttt{src/}), els notebooks d'anàlisi (\texttt{notebooks/}), les dades (\texttt{data/}), les figures (\texttt{figures/}) i els resultats (\texttt{results/}), i facilita la navegació i la reproductibilitat. El fitxer \texttt{README.md} conté les instruccions per instal·lar les dependències, descarregar les dades i executar els experiments.
-
-\subsection{Protocol experimental}
-\label{subsec:protocol_experimental}
-
-El protocol experimental que se segueix en aquest TFM consta de les etapes següents. La primera és la \textbf{descàrrega i preprocessament} de les dades, que es fa amb els scripts \texttt{data\_download.py} i \texttt{preprocessing.py}, i que genera la matriu de dades integrada que s'utilitza en tots els experiments. La segona és l'\textbf{anàlisi exploratòria de dades}, que es fa al notebook \texttt{01\_eda.ipynb} i que permet identificar problemes, patrons i relacions entre variables. La tercera és l'\textbf{entrenament dels models baseline}, que es fa al notebook \texttt{03\_models\_baseline.ipynb}, amb cerca d'hiperparàmetres i validació creuada. La quarta és l'\textbf{entrenament dels models avançats}, que es fa al notebook \texttt{04\_models\_advanced.ipynb}, amb les mateixes estratègies de validació.
-
-La cinquena és l'\textbf{aplicació del transfer learning}, implementada i avaluada experimentalment per a grip A; les dades de grip espanyola i hantavirus s'han auditat, però no han permès executar un protocol temporal comparable. La sisena és la \textbf{interpretabilitat amb SHAP}, que es fa al notebook \texttt{06\_shap.ipynb}, amb les tres variants (TreeSHAP, DeepSHAP, KernelSHAP). La setena és la \textbf{validació temporal i geogràfica}, que es fa al notebook \texttt{07\_validation.ipynb}, amb els dos protocols descrits a la secció \ref{sec:validacio_tecnica}. Finalment, la vuitena és la \textbf{generació de resultats i figures}, que es fa de manera automàtica al final de cada notebook i que alimenta el capítol de resultats de la memòria.
-
-Cada experiment es registra amb un identificador únic que inclou el model, la configuració i la data d'execució, i es desa al directori \texttt{results/} amb un fitxer CSV que conté les mètriques i un fitxer JSON que conté els hiperparàmetres. Això permet comparar experiments de manera sistemàtica i reproduir qualsevol resultat de manera fàcil.
-
-\subsection{Resum de la configuració experimental}
-\label{subsec:resum_configuracio}
-
-A la taula \ref{tab:resum_configuracio} es resumeixen els aspectes principals de la configuració experimental d'aquest TFM, incloent-hi les llibreries, les versions, el maquinari, les estratègies de reproductibilitat i el protocol experimental.
-
-\begin{table}[!htbp]
-	\centering
-	\small
-	\caption{Resum de la configuració experimental del TFM.}
-	\label{tab:resum_configuracio}
-	\begin{tabular}{|p{3.5cm}|p{8cm}|}
-		\hline
-		\textbf{Aspecte} & \textbf{Configuració} \\
-		\hline
-		Llenguatge & Python 3.10+ \\
-		\hline
-		Llibreries principals & pandas 2.0+, NumPy 1.24+, scikit-learn 1.3+, XGBoost 2.0+, PyTorch 2.0+, SHAP 0.44+ \\
-		\hline
-		Maquinari & CPU Intel Core i7 + 16 GB RAM (local); GPU NVIDIA T4 o P100 (Colab/Kaggle) \\
-		\hline
-		Llavors aleatòries & RANDOM\_STATE = 42 (global) \\
-		\hline
-		Gestió d'experiments & MLflow o Weights \& Biases \\
-		\hline
-		Estructura del repositori & src/, notebooks/, data/, figures/, results/ \\
-		\hline
-		Protocol experimental & 8 etapes: descàrrega, EDA, baseline, models avançats, transfer learning, SHAP, validació, resultats \\
-		\hline
-		Registre de resultats & CSV (mètriques) + JSON (hiperparàmetres) per experiment \\
-		\hline
-	\end{tabular}
-\end{table}
-
-Amb aquesta configuració, els experiments són reproduïbles, traçables i comparables, la qual cosa garanteix que els resultats del TFM es puguin verificar i ampliar per part d'altres investigadors.
-
-\section{Seguiment de les qüestions obertes de l'estat de l'art}
-
-\label{sec:seguiment_qüestions}
-
-Tal com es va recollir a la síntesi de l'estat de l'art (secció \ref{sec:sintesi_llacunes}), aquest TFM es proposava abordar diverses qüestions obertes identificades a la literatura. A la taula \ref{tab:seguiment_qüestions} es mostra una relació entre cada qüestió i les accions concretes que s'han dut a terme en aquesta fase de desenvolupament, amb l'estat actual de cada una.
-
-\begin{table}[!htbp]
-	\centering
-	\small
-	\caption{Seguiment de les qüestions obertes identificades a l'estat de l'art.}
-	\label{tab:seguiment_qüestions}
-	\begin{tabular}{|p{4.5cm}|p{5.5cm}|p{1.8cm}|}
-		\hline
-		\textbf{Qüestió oberta (M2)} & \textbf{Com s'aborda en aquest TFM} & \textbf{Estat} \\
-		\hline
-		Manca d'un model unificat que integri variables climàtiques i socioeconòmiques. & S'ha dissenyat un model multimodal que integra ambdues fonts de dades (secció \ref{sec:fonts_dades}). & En progrés \\
-		\hline
-		Escassetat d'estudis que validin temporalment i geogràficament els models. & S'ha implementat validació temporal i geogràfica (secció \ref{sec:validacio_tecnica}). & Completat \\
-		\hline
-		Poca atenció a la interpretabilitat en models complexos. & S'ha definit la metodologia SHAP, però no s'han incorporat resultats finals verificables. & Parcial \\
-		\hline
-		Necessitat de models robustos amb poques dades. & S'ha aplicat transfer learning (secció \ref{sec:transfer_learning}). & En progrés \\
-		\hline
-		Manca d'estudis que apliquin transfer learning a malalties amb poques dades. & Experiment completat per a grip A; grip espanyola i hantavirus descartats del protocol quantitatiu per manca de dades setmanals compatibles. & Parcial \\
-		\hline
-		Necessitat d'abordar biaixos de dades i disparitats regionals. & S'ha fet validació geogràfica i anàlisi de biaix (secció \ref{sec:validacio_tecnica}). & En progrés \\
-		\hline
-	\end{tabular}
-\end{table}
-
-
-\subsection{Implementació efectiva de la transferència en aquest TFM}
-\label{subsec:implementacio_transfer_efectiva}
-
-La implementació s'ha de descriure d'acord amb els tensors i els pesos del checkpoint real, no només amb la taxonomia general. El model font és un Transformer entrenat amb COVID-19, amb dues capes d'atenció, dimensió latent $d_{\mathrm{model}}=64$, quatre caps d'atenció, nou predictors d'entrada, finestra de vuit setmanes i una sortida de regressió. El checkpoint \texttt{models/deep\_transformer\_epidemiological.pt} conserva els pesos, l'arquitectura, l'ordre dels predictors, la longitud de seqüència i la configuració d'entrenament. El millor checkpoint es va obtenir a l'època 16, amb MAE $0,4882$, RMSE $0,8830$, $R^2=0,2373$ i Spearman $0,7072$ sobre 6.885 observacions del test temporal de COVID-19.
-
-L'arquitectura Transformer es descompon en una projecció d'entrada (\texttt{proj}), una codificació posicional (\texttt{position}), dos blocs d'atenció i feed-forward (\texttt{blocks.0} i \texttt{blocks.1}) i un cap de regressió (\texttt{head}). Aquesta descomposició és decisiva quan canvia el significat o el nombre de predictors del domini objectiu. En aquest cas no és correcte carregar cegament tots els pesos del checkpoint: la projecció d'entrada depèn de la dimensió i de l'ordre de les variables, mentre que el cap de regressió està ajustat a l'escala i a la definició de l'objectiu COVID-19.
-
-Per a l'experiment de grip A, els predictors es construeixen a partir de la sèrie de casos confirmats i no són semànticament equivalents als nou predictors de COVID-19 (casos i morts per milió, Rt i mitjanes mòbils). Per aquest motiu, la transferència es limita als blocs interns compatibles del Transformer i a la codificació posicional. La projecció d'entrada i el cap de sortida s'inicialitzen de nou per al domini objectiu. Això evita transferir una correspondència entre variables que no té justificació semàntica i evita reutilitzar directament un cap de regressió calibrat per a una altra variable objectiu.
-
-Es comparen tres estratègies experimentals:
-\begin{enumerate}
-\item \textbf{Entrenament des de zero (\emph{scratch}):} tots els pesos s'inicialitzen aleatòriament i s'entrena el Transformer amb les dades de grip A.
-\item \textbf{Encoder congelat (\emph{frozen encoder}):} es carreguen els pesos dels blocs d'atenció i la codificació posicional del domini font, es congelen aquests components i s'entrenen la projecció d'entrada i el cap de regressió nous. En aquesta implementació, la projecció d'entrada no es congela perquè ha d'aprendre la representació de les variables específiques de grip A.
-\item \textbf{Fine-tuning complet (\emph{full fine-tuning}):} s'inicialitzen els blocs d'atenció i la codificació posicional amb els pesos COVID-19, es re-inicialitzen la projecció i el cap, i s'actualitzen tots els paràmetres amb les dades del domini objectiu.
-\end{enumerate}
-
-Aquesta comparació permet separar dues fonts de guany: el possible valor de les representacions temporals apreses amb COVID-19 i el valor de permetre que aquestes representacions s'adaptin a la dinàmica observada en grip A. El resultat de \emph{frozen encoder} no és una transferència de tot el model, sinó una transferència selectiva dels blocs temporals interns.
-
-\begin{table}[!htbp]
-\centering
-\small
-\caption{Correspondència entre components del Transformer font i el seu tractament en la transferència a grip A.}
-\label{tab:transfer_components}
-\begin{tabular}{@{}p{3.0cm}p{4.0cm}p{6.0cm}@{}}
-\toprule
-\textbf{Component} & \textbf{Dimensions al checkpoint font} & \textbf{Tractament al domini objectiu} \\
-\midrule
-\texttt{proj} & Matriu $64\times9$ i biaix de 64. & Re-inicialització; transforma els predictors propis de grip A a l'espai latent.\\
-\texttt{position} & Tensor $1\times128\times64$. & Es transfereix; congelat en \emph{frozen encoder} i actualitzable en \emph{full fine-tuning}.\\
-\texttt{blocks.0} i \texttt{blocks.1} & Atenció multi-cap, normalització i xarxa feed-forward amb dimensió 64. & Es transfereixen; congelats o ajustats segons l'estratègia.\\
-\texttt{head} & Normalització i capa lineal $64\rightarrow1$. & Re-inicialització; prediu el nou objectiu de grip A.\\
+	\caption{Construcció de l'índex i de l'objectiu predictiu.}
+		\label{tab:ies_steps}
+		\begin{tabular}{@{}p{2.4cm}p{5.3cm}p{4.5cm}@{}}
+		\toprule
+		\textbf{Pas} & \textbf{Operació} & \textbf{Resultat} \\
+		\midrule
+		1 & Casos i defuncions per milió & Taxes comparables entre països.\\
+		2 & Transformació $\log(1+x)$ & Components menys asimètrics.\\
+		3 & Normalització P1--P99 de 2020--2022 & Components $T$ i $M$ entre 0 i 1.\\
+		4 & $IES=0.5T+0.5M$ & Índex epidemiològic setmanal.\\
+		5 & Mitjana de les quatre setmanes futures & Variable objectiu $IES^{(4w)}$.\\
+	6 & Exigir quatre etiquetes futures vàlides & Evita objectius calculats amb setmanes parcials.\\
 \bottomrule
 \end{tabular}
 \end{table}
 
-Per evitar contaminació temporal, les finestres d'entrenament, validació i test es defineixen cronològicament i s'aplica una purga de quatre setmanes, igual a l'horitzó de predicció, entre particions. Els escaladors de predictors i objectiu s'ajusten únicament amb el subconjunt d'entrenament. La selecció del millor checkpoint es fa segons la pèrdua de validació i s'aplica \emph{early stopping}; no es conserven pesos de totes les èpoques, sinó el millor estat de cada estratègia, l'historial i les prediccions necessàries per a l'avaluació.
+L'IES és un indicador operatiu de càrrega epidemiològica reportada, no una mesura clínica universal ni una estimació causal. Les hospitalitzacions i els ingressos a UCI es mantenen com a dimensions complementàries, atesa la seva cobertura més limitada.
 
-La comparació és temporal dins dels països que disposen de sèries suficients: no equival a una validació Leave-One-Country-Out. Per tant, avalua la capacitat de predir períodes futurs en països amb historial previ, però no demostra per si sola la generalització a països completament no observats. A més, com que l'etiqueta és el recompte de confirmacions de vigilància, les diferències entre països poden reflectir canvis en el testatge i la notificació, a banda de canvis epidemiològics.
+El VSE es conserva com a índex contextual amb tres dimensions: estructura demogràfica (percentatge de població de 65 anys o més), nivell econòmic (PIB per càpita PPP invertit) i serveis bàsics (mitjana dels components invertits d'accés a aigua potable i sanejament). Cada component es normalitza amb la mateixa referència P1--P99 de 2020--2022. El VSE és la mitjana de les tres dimensions i només es calcula quan totes tres estan disponibles. L'IGC manté la ponderació documentada de 0,75 per a l'IES i 0,25 per al VSE:
 
-La grip espanyola i l'hantavirus no s'han d'incloure en una taula de resultats quantitatius fins que existeixin conjunts de dades objectiu compatibles, particions vàlides i execucions completades. En particular, les set setmanes de Chicago no permeten construir directament una entrada de vuit setmanes, i la sèrie europea d'hantavirus disponible no té granularitat setmanal completa. En aquests casos, el procediment correcte és declarar la inviabilitat del protocol seqüencial actual o dissenyar un experiment diferent, sense extrapolar resultats de grip A.
+\[
+IGC_{i,t}=0.75\,IES_{i,t}+0.25\,VSE_{i,t}.
+\]
 
+Ni el VSE ni l'IGC s'utilitzen com a objectiu principal. Es conserven com a variables descriptives o d'anàlisi de sensibilitat. Aquesta separació evita introduir directament al valor objectiu variables socioeconòmiques que també s'utilitzen com a predictors. Les variables climàtiques es mantenen com a predictors contextuals independents i no formen part del VSE.
+
+\subsection{Particions temporals i prevenció de filtracions}
+
+Les particions d'entrenament, validació i test es defineixen cronològicament. Entre particions s'aplica una purga mínima igual a l'horitzó de predicció de quatre setmanes, de manera que les etiquetes futures no comparteixin setmanes entre entrenament i validació o test. Els imputadors, escaladors i qualsevol transformació que aprengui paràmetres de les dades s'ajusten només amb entrenament.
+	
+	\begin{table}[!htbp]
+	\centering
+	\small
+	\caption{Controls contra la filtració d'informació futura.}
+		\label{tab:leakage_controls}
+		\begin{tabular}{@{}p{4.0cm}p{4.5cm}p{4.0cm}@{}}
+		\toprule
+		\textbf{Element} & \textbf{Regla} & \textbf{Motiu} \\
+		\midrule
+		Objectiu & Setmanes $t+1$ a $t+4$ & Defineix explícitament l'horitzó futur.\\
+		Predictors epidemiològics & Valors disponibles fins a $t$ & No utilitzar informació futura.\\
+		World Bank / JMP & Retard de dos anys & Aproximar disponibilitat real de publicació.\\
+		Clima CRU-CY & Mes completament anterior & Evitar utilitzar el mes en curs.\\
+		Imputació i escalat & Ajust només amb train & Evitar aprendre estadístiques del test.\\
+	Separació temporal & Purga de quatre setmanes & Evitar solapament d'etiquetes.\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Etapa 3: anàlisi exploratòria de dades (EDA)}
+\label{sec:eda}
+
+L'EDA es realitza sobre el conjunt consolidat i abans de seleccionar els predictors definitius. Té quatre objectius: descriure la cobertura de cada font, identificar valors absents i distribucions asimètriques, estudiar l'evolució temporal de l'IES i comparar la representativitat geogràfica. L'EDA no s'utilitza per ajustar els models ni per modificar retrospectivament les particions.
+
+\subsection{Cobertura de les fonts}
+
+La primera anàlisi quantifica quants països i quantes setmanes tenen informació per a cada variable. També es calcula el percentatge de valors absents per any i regió OMS. Aquesta desagregació és necessària perquè una cobertura global elevada pot ocultar mancances concentrades en regions concretes.
+	
+	\begin{table}[!htbp]
+	\centering
+	\small
+	\caption{Plantilla de cobertura del conjunt consolidat. Els valors es completaran amb l'execució del pipeline final.}
+		\label{tab:eda_coverage}
+		\begin{tabular}{@{}p{4.0cm}r r r p{2.2cm}@{}}
+		\toprule
+		\textbf{Bloc} & \textbf{Països} & \textbf{Files} & \textbf{Absència (\%)} & \textbf{Període} \\
+		\midrule
+		OMS casos i defuncions & -- & -- & -- & --\\
+		OMS hospitalitzacions/UCI & -- & -- & -- & --\\
+		World Bank & -- & -- & -- & --\\
+		JMP aigua/sanejament & -- & -- & -- & --\\
+		CRU-CY & -- & -- & -- & --\\
+	Conjunt final & -- & -- & -- & --\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Distribucions i valors extrems}
+
+Per a les variables numèriques es calculen mitjana, desviació estàndard, mediana, percentils 1, 25, 75, 90, 95 i 99, mínim i màxim. En les variables epidemiològiques es quantifica també la proporció de zeros i la proporció de valors absents. Es comparen les distribucions originals i les transformades amb $\log(1+x)$ per comprovar si la transformació redueix l'asimetria sense ocultar episodis intensos.
+	
+	\begin{table}[!htbp]
+	\centering
+	\small
+	\caption{Plantilla d'estadístics descriptius de les variables principals.}
+		\label{tab:eda_summary}
+		\begin{tabular}{@{}p{3.3cm}r r r r r@{}}
+		\toprule
+		\textbf{Variable} & \textbf{N} & \textbf{Mitjana} & \textbf{Mediana} & \textbf{P95} & \textbf{Absents (\%)} \\
+		\midrule
+		Casos per milió & -- & -- & -- & -- & --\\
+		Defuncions per milió & -- & -- & -- & -- & --\\
+		Hospitalitzacions 7 dies & -- & -- & -- & -- & --\\
+		Ingressos UCI 7 dies & -- & -- & -- & -- & --\\
+		IES setmanal & -- & -- & -- & -- & --\\
+	IES futur 4 setmanes & -- & -- & -- & -- & --\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Evolució temporal i canvi de distribució}
+
+Es compara la distribució de l'IES per any i per regió OMS. L'objectiu és detectar canvis en la intensitat reportada, canvis en la cobertura i possibles efectes de revisió o discontinuïtat de les sèries. Les diferències entre períodes no s'interpreten automàticament com a canvis en la transmissió real: també poden reflectir canvis en les polítiques de testatge i notificació.
+	
+	\begin{table}[!htbp]
+	\centering
+	\small
+	\caption{Plantilla d'evolució anual de l'índex epidemiològic.}
+		\label{tab:eda_temporal}
+		\begin{tabular}{@{}r r r r r r@{}}
+		\toprule
+		\textbf{Any} & \textbf{N} & \textbf{Mitjana IES} & \textbf{Mediana} & \textbf{P90} & \textbf{Absència objectiu (\%)} \\
+		\midrule
+		2020 & -- & -- & -- & -- & --\\
+		2021 & -- & -- & -- & -- & --\\
+		2022 & -- & -- & -- & -- & --\\
+		2023 & -- & -- & -- & -- & --\\
+		2024 & -- & -- & -- & -- & --\\
+		2025 & -- & -- & -- & -- & --\\
+	2026 & -- & -- & -- & -- & --\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Associacions i redundància entre predictors}
+
+S'analitzen correlacions de Spearman entre variables numèriques i es revisen les relacions entre els blocs epidemiològic, socioeconòmic i climàtic. La correlació s'utilitza com a diagnòstic de redundància i no com a prova de causalitat. Les associacions es calculen amb parells d'observacions disponibles i s'informa de la mida de mostra efectiva per evitar interpretar correlacions calculades amb molt poques dades.
+	
+	\begin{table}[!htbp]
+	\centering
+	\small
+	\caption{Plantilla de diagnòstic d'associacions entre dimensions.}
+		\label{tab:eda_correlations}
+		\begin{tabular}{@{}p{4.4cm}p{3.4cm}r r@{}}
+		\toprule
+		\textbf{Parell de variables} & \textbf{Mètode} & \textbf{N parells} & \textbf{Correlació} \\
+		\midrule
+		Casos per milió -- defuncions per milió & Spearman & -- & --\\
+		IES -- hospitalitzacions & Spearman & -- & --\\
+		IES -- PIB per càpita PPP & Spearman & -- & --\\
+		IES -- temperatura mitjana & Spearman & -- & --\\
+	IES -- precipitació & Spearman & -- & --\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Representativitat geogràfica i limitacions}
+
+Finalment, es comparen el nombre d'observacions, la cobertura de l'objectiu i les distribucions de l'IES entre regions OMS. També s'identifiquen països amb cobertura insuficient per a l'horitzó de quatre setmanes. Aquest pas és necessari per evitar que el rendiment global amagui errors sistemàtics en regions amb menys dades.
+	
+	\begin{table}[!htbp]
+	\centering
+	\small
+	\caption{Plantilla de cobertura i representativitat per regió OMS.}
+		\label{tab:eda_regions}
+		\begin{tabular}{@{}p{3.0cm}r r r r@{}}
+		\toprule
+		\textbf{Regió OMS} & \textbf{Països} & \textbf{Observacions} & \textbf{Objectius vàlids} & \textbf{Cobertura (\%)} \\
+		\midrule
+		AFRO & -- & -- & -- & --\\
+		AMRO & -- & -- & -- & --\\
+		EMRO & -- & -- & -- & --\\
+		EURO & -- & -- & -- & --\\
+		SEARO & -- & -- & -- & --\\
+	WPRO & -- & -- & -- & --\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Resultat de la construcció del conjunt de dades}
+\label{sec:dataset_final}
+
+El resultat de les tres etapes és un únic panell país-setmana, desat a \texttt{data/dataset\_epidemiologic.csv}. Cada fila representa un país i una setmana; les columnes inclouen les variables originals harmonitzades, les variables derivades, els indicadors de disponibilitat, l'IES setmanal i l'objectiu futur de quatre setmanes. Les dades d'origen no es dupliquen en fitxers finals separats.
+	
+	\begin{table}[!htbp]
+	\centering
+	\small
+	\caption{Esquema final del conjunt de dades únic.}
+		\label{tab:dataset_schema}
+		\begin{tabular}{@{}p{3.0cm}p{5.0cm}p{4.3cm}@{}}
+		\toprule
+		\textbf{Bloc} & \textbf{Exemples de columnes} & \textbf{Funció} \\
+		\midrule
+		Identificació & \texttt{iso3}, \texttt{country}, \texttt{who\_region}, \texttt{week\_start} & Claus i context geogràfic/temporal.\\
+		Epidemiologia & Casos, defuncions, taxes, hospitalitzacions, UCI & Historial epidemiològic i clínic.\\
+		Socioeconomia & PIB, despesa sanitària, llits, metges, atur, població urbana & Context socioeconòmic i sanitari.\\
+		Condicions de vida & Aigua potable i sanejament bàsics & Context de vulnerabilitat.\\
+		Clima & \texttt{tmp}, \texttt{tmn}, \texttt{tmx}, \texttt{pre}, \texttt{vap}, etc. & Context climàtic retardat.\\
+		Enginyeria & Taxes, lags, mitjanes mòbils i indicadors d'absència & Predictors derivats.\\
+	Índex i objectiu & \texttt{ies}, \texttt{ies\_future\_4w} & Índex actual i variable objectiu.\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Les dimensions definitives, el nombre de països, el període efectiu i els percentatges de valors absents s'han d'emplenar amb la sortida de l'execució final. No s'anticipen aquests valors en aquesta memòria perquè encara no s'ha executat la integració completa de totes les fonts i els controls de qualitat sobre la còpia local.
 
 \chapter{Models i resultats}
 \label{cap:models_resultats}
