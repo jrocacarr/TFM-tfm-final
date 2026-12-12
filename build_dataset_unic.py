@@ -121,9 +121,15 @@ def load_country_metadata():
         metadata["iso3"] = metadata["iso3"].map(clean_code)
         metadata = metadata.dropna(subset=["iso2", "iso3"])
         if metadata["iso2"].duplicated().any() or metadata["iso3"].duplicated().any():
-            raise ValueError("La taula de metadades té codis ISO2/ISO3 duplicats.")
-        iso2_to_iso3 = dict(zip(metadata["iso2"], metadata["iso3"]))
-        valid_iso3 = set(metadata["iso3"])
+            raise ValueError(...)
+
+        iso2_to_iso3 = dict(zip(metadata["iso2"],metadata["iso3"]))
+
+# Acceptem els codis ISO3 del metadata i els codis ISO3
+# reconeguts per pycountry.
+        valid_iso3 = set(metadata["iso3"]) | {
+            country.alpha_3 for country in pycountry.countries
+        }
     else:
         iso2_to_iso3 = {c.alpha_2: c.alpha_3 for c in pycountry.countries}
         valid_iso3 = {c.alpha_3 for c in pycountry.countries}
@@ -155,7 +161,7 @@ def load_country_metadata():
         "republic of the congo": "COG", "congo": "COG",
         "macedonia": "MKD", "north macedonia": "MKD",
         "palestine": "PSE", "kosovo": "XKX",
-        "united states of america": "USA", "united states": "USA",
+        "united states of america": "USA", "united states": "USA", "usa": "USA",
         "south sudan": "SSD", "east timor": "TLS", "timor-leste": "TLS",
         "eswatini": "SWZ", "turkey": "TUR", "türkiye": "TUR",
         "taiwan": "TWN", "burma": "MMR",
@@ -175,7 +181,6 @@ def load_country_metadata():
 
 ISO2_TO_ISO3, VALID_ISO3, NAME_TO_ISO3 = load_country_metadata()
 
-
 def map_iso2(value):
     return ISO2_TO_ISO3.get(clean_code(value))
 
@@ -185,6 +190,23 @@ def map_country_name(value):
         return None
     return NAME_TO_ISO3.get(str(value).strip().casefold())
 
+# ============================================================
+# DIAGNÒSTIC: VALIDACIÓ DEL MAPPING CRU-CY
+# ============================================================
+
+print("\n========== VALIDACIÓ MAPPING CRU-CY ==========")
+
+print("Nombre de codis ISO3 acceptats:", len(VALID_ISO3))
+
+for country in ["USA", "Namibia", "United States", "United States of America"]:
+    mapped = map_country_name(country)
+
+    print(f"\nPaís: {country}")
+    print("Codi retornat:", mapped)
+    print("Codi inclòs a VALID_ISO3:", mapped in VALID_ISO3 if mapped else False)
+
+print("\nUSA inclòs a VALID_ISO3:", "USA" in VALID_ISO3)
+print("NAM inclòs a VALID_ISO3:", "NAM" in VALID_ISO3)
 
 def iso_week_start(series: pd.Series) -> pd.Series:
     dates = pd.to_datetime(series, errors="coerce")
@@ -494,6 +516,42 @@ for path in cru_files:
                     record[variable] = value
     except Exception as exc:
         raise RuntimeError(f"Error llegint {path.name}: {exc}") from exc
+
+# ============================================================
+# DIAGNÒSTIC TEMPORAL: COMPROVAR LA LECTURA DE CRU-CY
+# ============================================================
+
+print("\n========== DIAGNÒSTIC CRU-CY ==========")
+
+for country in ["USA", "NAM"]:
+    country_records = {
+        key: values
+        for key, values in climate_records.items()
+        if key[0] == country
+    }
+
+    print(f"\nPAÍS: {country}")
+    print("Mesos llegits:", len(country_records))
+
+    if country_records:
+        climate_test = pd.DataFrame(
+            list(country_records.values())
+        )
+
+        print("Variables trobades:", sorted(climate_test.columns))
+        print("Valors no absents per variable:")
+        print(climate_test.notna().sum())
+
+        print("Primer mes:", min(k[1] for k in country_records))
+        print("Últim mes:", max(k[1] for k in country_records))
+    else:
+        print("ERROR: cap registre climàtic llegit per aquest país.")
+
+print("\nNombre de països llegits:", len(set(k[0] for k in climate_records)))
+print("Països CRU no harmonitzats:", sorted(cru_unmapped))
+
+# Aturem l'execució aquí per no regenerar el dataset.
+raise SystemExit("Diagnòstic completat. No s'ha escrit cap dataset.")
 
 if not climate_records:
     raise RuntimeError("No s'ha pogut llegir cap fitxer CRU-CY. Revisa l'estructura dels .per.")
