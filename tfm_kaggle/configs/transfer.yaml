@@ -1,0 +1,36 @@
+# Transfer learning des de COVID-19 cap a grip A i grip espanyola.
+# Les dades objectiu no s'inclouen al repositori.
+
+feature_set: epidemiological
+
+architectures:
+  - mlp
+  - gru
+  - lstm
+  - transformer
+
+source_checkpoints:
+  mlp: models/deep_mlp.pt
+  gru: models/deep_gru.pt
+  lstm: models/deep_lstm.pt
+  transformer: models/deep_transformer.pt
+
+targets:
+  influenza_a:
+    enabled: true
+    dataset: data/processed/influenza_a_weekly.csv
+    target_column: target_future_deaths_per_100k_4w
+    train_years: []
+    test_years: []
+
+  spanish_flu:
+    enabled: true
+    dataset: data/processed/spanish_flu_weekly.csv
+    target_column: target_future_deaths_per_100k_4w
+    train_years: []
+    test_years: []
+
+strategies:
+  - scratch
+  - frozen_encoder
+  - full_finetuning

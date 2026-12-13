@@ -1,0 +1,14 @@
+target:
+  name: future_deaths_per_100k_1m
+  column: target_future_deaths_per_100k_1m
+  type: regression
+  frequency: monthly
+  horizon: 1
+  unit: deaths_per_100k
+  interpretation: >
+    Reported COVID-19 deaths per 100,000 inhabitants in the following
+    calendar month. This is a predictive mortality proxy, not a
+    comprehensive clinical severity measure.
+  source: OWID
+  source_column: owid_deaths_index
+  exclude_current_target_period: true

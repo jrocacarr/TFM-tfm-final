@@ -1,0 +1,26 @@
+who:
+  csv_url: https://srhdpeuwpubsa.blob.core.windows.net/whdh/COVID/WHO-COVID-19-global-data.csv
+  source_page: https://data.who.int/dashboards/covid19/data
+  frequency: weekly
+  output: data/raw/who/who_covid19.csv
+  timeout_seconds: 180
+world_bank:
+  api_url: https://api.worldbank.org/v2/country/all/indicator/{indicator}
+  per_page: 20000
+  indicators:
+    SP.POP.TOTL: population
+    NY.GDP.PCAP.CD: gdp_per_capita_usd
+    SH.XPD.CHEX.GD.ZS: health_expenditure_pct_gdp
+    SH.XPD.CHEX.PC.CD: health_expenditure_per_capita_usd
+  start_year: 2019
+  end_year: 2026
+  release_lag_years: 1
+climate:
+  input: data/raw/climate/climate_weekly.csv
+  required_columns:
+  - iso3
+  - year
+  - week
+  - temperature_mean
+  - humidity_mean
+  optional: true

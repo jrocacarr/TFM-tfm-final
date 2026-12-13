@@ -1,0 +1,14 @@
+target:
+  name: future_deaths_per_100k_4w
+  column: target_future_deaths_per_100k_4w
+  type: regression
+  frequency: weekly
+  horizon: 4
+  unit: deaths_per_100k
+  interpretation: >
+    Sum of reported COVID-19 deaths per million over the following
+    four weeks, converted to deaths per 100,000. This is a predictive
+    mortality proxy, not a comprehensive clinical severity measure.
+  source: OWID
+  source_column: weekly_deaths_per_million
+  exclude_current_target_period: true

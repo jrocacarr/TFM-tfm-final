@@ -1,0 +1,1521 @@
+# =============================================================================
+# TFM — TRANSFER LEARNING COVID-19 -> INFLUENZA A
+# VERSIÓ 3 — RECONSTRUCCIÓ DE SEQÜÈNCIES + PURGA TEMPORAL
+#
+# Estratègies:
+#   1. scratch
+#   2. frozen_encoder
+#   3. full_finetuning
+#
+# Font original: OWID weekly-confirmed-cases-of-influenza-a.csv
+# Entrada: 9 variables epidemiològiques, seqüències de 8 setmanes
+# Objectiu: mitjana dels casos de les 4 setmanes següents
+#
+# Aquesta cel·la:
+#   - NO modifica els fitxers originals.
+#   - NO modifica el codi del repositori.
+#   - NO sobreescriu els resultats preliminars.
+#   - Desa els millors checkpoints i els resultats V3.
+# =============================================================================
+
+from pathlib import Path
+import sys
+import time
+import json
+import random
+import copy
+import warnings
+
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+
+import torch
+import torch.nn as nn
+from torch.utils.data import DataLoader, TensorDataset
+
+from sklearn.preprocessing import StandardScaler
+from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
+
+from tqdm.auto import tqdm
+
+warnings.filterwarnings("ignore", category=RuntimeWarning)
+
+# =============================================================================
+# 0. CONFIGURACIÓ
+# =============================================================================
+
+CANDIDATE_ROOTS = [
+    Path.cwd(),
+    Path(r"C:\Users\Joan\Desktop\TFM-prediccio-epidemiologica"),
+    Path("/kaggle/working/TFM-tfm-final"),
+]
+
+PROJECT = next(
+    (p.resolve() for p in CANDIDATE_ROOTS if (p / "src/epipred").exists()),
+    None
+)
+
+if PROJECT is None:
+    raise FileNotFoundError(
+        "No trobo l'arrel del projecte. "
+        "El notebook ha d'estar dins del repositori o cal revisar CANDIDATE_ROOTS."
+    )
+
+RAW_PATH = (
+    PROJECT
+    / "data/raw/influenza_a/weekly-confirmed-cases-of-influenza-a.csv"
+)
+
+SOURCE_CHECKPOINT = (
+    PROJECT / "models/deep_transformer_epidemiological.pt"
+)
+
+OUTPUT_TAG = "v3_purged_rebuilt"
+
+METRICS_DIR = PROJECT / "results/metrics"
+MODELS_DIR = PROJECT / "models"
+FIGURES_DIR = PROJECT / "results/figures"
+PANEL_DIR = PROJECT / "data/processed/transfer_inputs"
+
+for folder in [METRICS_DIR, MODELS_DIR, FIGURES_DIR, PANEL_DIR]:
+    folder.mkdir(parents=True, exist_ok=True)
+
+SEQUENCE_LENGTH = 8
+HORIZON = 4
+
+VALIDATION_START = pd.Timestamp("2023-01-02")
+TEST_START = pd.Timestamp("2024-01-01")
+
+# Perquè totes les etiquetes de train quedin abans de validation,
+# l'origen ha de ser anterior a VALIDATION_START - 4 setmanes.
+TRAIN_CUTOFF = VALIDATION_START - pd.Timedelta(weeks=HORIZON)
+
+# Perquè totes les etiquetes de validation quedin abans de test,
+# l'origen ha de ser anterior a TEST_START - 4 setmanes.
+VALIDATION_CUTOFF = TEST_START - pd.Timedelta(weeks=HORIZON)
+
+MAX_EPOCHS = 40
+PATIENCE = 8
+BATCH_SIZE = 256
+
+LEARNING_RATES = {
+    "scratch": 3e-4,
+    "frozen_encoder": 3e-4,
+    "full_finetuning": 1e-4,
+}
+
+WEIGHT_DECAY = 1e-5
+DROPOUT = 0.2
+RANDOM_STATE = 42
+
+DEVICE = torch.device(
+    "cuda" if torch.cuda.is_available() else "cpu"
+)
+
+# =============================================================================
+# 1. LLAVORS I ENTORN
+# =============================================================================
+
+def set_seed(seed=RANDOM_STATE):
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
+
+set_seed()
+
+print("=" * 95)
+print("TFM — TRANSFER LEARNING COVID-19 -> INFLUENZA A — V3")
+print("=" * 95)
+print("Projecte:", PROJECT)
+print("Dispositiu:", DEVICE)
+print("PyTorch:", torch.__version__)
+print("Font OWID:", RAW_PATH)
+print("Checkpoint COVID:", SOURCE_CHECKPOINT)
+print("Seqüència:", SEQUENCE_LENGTH, "setmanes")
+print("Horitzó:", HORIZON, "setmanes")
+print("Train abans de:", TRAIN_CUTOFF.date())
+print("Validació:", VALIDATION_START.date(), "fins abans de", VALIDATION_CUTOFF.date())
+print("Test des de:", TEST_START.date())
+print("Èpoques màximes:", MAX_EPOCHS)
+print("Early stopping:", PATIENCE)
+
+if DEVICE.type == "cuda":
+    print("GPU:", torch.cuda.get_device_name(0))
+else:
+    print(
+        "\nAVÍS: s'utilitzarà CPU. Els tres entrenaments poden trigar "
+        "bastant. No tanquis el notebook mentre s'executen."
+    )
+
+if not RAW_PATH.exists():
+    raise FileNotFoundError(
+        f"No existeix el fitxer original d'OWID:\n{RAW_PATH}"
+    )
+
+if not SOURCE_CHECKPOINT.exists():
+    raise FileNotFoundError(
+        f"No existeix el checkpoint COVID:\n{SOURCE_CHECKPOINT}"
+    )
+
+# Importar l'arquitectura des del repositori.
+sys.path.insert(0, str(PROJECT / "src"))
+
+from epipred.deep_models import TransformerRegressor
+
+# =============================================================================
+# 2. CARREGAR I VALIDAR OWID
+# =============================================================================
+
+print("\n[1/10] CARREGANT LES DADES ORIGINALS D'OWID")
+
+owid = pd.read_csv(RAW_PATH)
+
+required_columns = {
+    "Entity",
+    "Code",
+    "Week",
+    "Influenza A - All types of surveillance",
+}
+
+missing_columns = required_columns - set(owid.columns)
+
+if missing_columns:
+    raise ValueError(
+        "Falten columnes al fitxer OWID: "
+        + str(sorted(missing_columns))
+    )
+
+owid = owid.rename(
+    columns={
+        "Influenza A - All types of surveillance": "cases"
+    }
+)
+
+owid["Code"] = (
+    owid["Code"]
+    .astype("string")
+    .str.upper()
+    .str.strip()
+)
+
+# Només codis ISO3 de països.
+owid = owid[
+    owid["Code"].str.fullmatch(r"[A-Z]{3}", na=False)
+].copy()
+
+# Conversió de setmana ISO a dilluns.
+owid["week_start"] = pd.to_datetime(
+    owid["Week"].astype(str) + "-1",
+    format="%G-W%V-%u",
+    errors="coerce",
+)
+
+owid["cases"] = pd.to_numeric(
+    owid["cases"],
+    errors="coerce",
+)
+
+owid.loc[owid["cases"] < 0, "cases"] = np.nan
+
+owid = owid.dropna(
+    subset=["Code", "week_start"]
+).copy()
+
+# No agreguem duplicats automàticament.
+duplicate_mask = owid.duplicated(
+    ["Code", "week_start"],
+    keep=False,
+)
+
+if duplicate_mask.any():
+    raise ValueError(
+        "S'han detectat duplicats país-setmana a OWID. "
+        "Cal revisar-los abans de continuar.\n"
+        + owid.loc[
+            duplicate_mask,
+            ["Entity", "Code", "Week", "week_start", "cases"],
+        ].head(20).to_string(index=False)
+    )
+
+country_names = (
+    owid.groupby("Code")["Entity"]
+    .agg(
+        lambda x: (
+            x.mode().iloc[0]
+            if not x.mode().empty
+            else x.iloc[0]
+        )
+    )
+    .to_dict()
+)
+
+owid = owid.sort_values(
+    ["Code", "week_start"]
+).reset_index(drop=True)
+
+print("Registres OWID:", f"{len(owid):,}")
+print("Països ISO3:", owid["Code"].nunique())
+print("Primera setmana:", owid["week_start"].min().date())
+print("Última setmana:", owid["week_start"].max().date())
+print("Valors absents en origen:", f"{owid['cases'].isna().sum():,}")
+
+# =============================================================================
+# 3. CONSTRUIR LES 9 VARIABLES I LES SEQÜÈNCIES
+# =============================================================================
+
+print("\n[2/10] CONSTRUINT LES VARIABLES I LES SEQÜÈNCIES")
+
+FEATURES = [
+    "cases_log1p",
+    "cases_log1p_lag1",
+    "cases_log1p_lag2",
+    "cases_log1p_lag4",
+    "cases_log1p_mean4",
+    "cases_log1p_mean8",
+    "cases_log1p_std4",
+    "season_sin",
+    "season_cos",
+]
+
+X_list = []
+y_list = []
+y_log_list = []
+
+# Baselines calculats directament a partir dels casos observats.
+baseline_persistence_list = []
+baseline_previous4_list = []
+
+metadata = []
+
+for code, country_data in tqdm(
+    owid.groupby("Code"),
+    desc="Construcció per país",
+    unit="país",
+):
+    country_data = (
+        country_data
+        .sort_values("week_start")
+        .set_index("week_start")
+    )
+
+    full_dates = pd.date_range(
+        country_data.index.min(),
+        country_data.index.max(),
+        freq="W-MON",
+    )
+
+    country_data = country_data.reindex(full_dates)
+
+    values = pd.to_numeric(
+        country_data["cases"],
+        errors="coerce",
+    ).to_numpy(dtype=float)
+
+    log_values = np.full(
+        len(values),
+        np.nan,
+        dtype=float,
+    )
+
+    valid_cases = (
+        np.isfinite(values)
+        & (values >= 0)
+    )
+
+    log_values[valid_cases] = np.log1p(
+        values[valid_cases]
+    )
+
+    log_series = pd.Series(
+        log_values,
+        index=full_dates,
+    )
+
+    frame = pd.DataFrame(index=full_dates)
+
+    # Variables epidemiològiques.
+    frame["cases_log1p"] = log_values
+    frame["cases_log1p_lag1"] = log_series.shift(1)
+    frame["cases_log1p_lag2"] = log_series.shift(2)
+    frame["cases_log1p_lag4"] = log_series.shift(4)
+
+    frame["cases_log1p_mean4"] = (
+        log_series.rolling(4, min_periods=4).mean()
+    )
+
+    frame["cases_log1p_mean8"] = (
+        log_series.rolling(8, min_periods=8).mean()
+    )
+
+    frame["cases_log1p_std4"] = (
+        log_series.rolling(4, min_periods=4).std()
+    )
+
+    iso_week = full_dates.isocalendar().week.to_numpy()
+
+    frame["season_sin"] = np.sin(
+        2 * np.pi * iso_week / 52.1775
+    )
+
+    frame["season_cos"] = np.cos(
+        2 * np.pi * iso_week / 52.1775
+    )
+
+    feature_matrix = frame[FEATURES].to_numpy(
+        dtype=np.float32
+    )
+
+    # Cada finestra acaba a t.
+    # L'objectiu és la mitjana de casos t+1, t+2, t+3 i t+4.
+    for i in range(
+        SEQUENCE_LENGTH - 1,
+        len(full_dates) - HORIZON,
+    ):
+        start = i - SEQUENCE_LENGTH + 1
+        end = i + 1
+
+        x_window = feature_matrix[start:end]
+
+        future_values = values[
+            i + 1:i + 1 + HORIZON
+        ]
+
+        # Per als baselines necessitem les quatre setmanes
+        # observades fins a t: t-3, t-2, t-1 i t.
+        previous_values = values[
+            i - HORIZON + 1:i + 1
+        ]
+
+        if not np.isfinite(x_window).all():
+            continue
+
+        if len(future_values) != HORIZON:
+            continue
+
+        if not np.isfinite(future_values).all():
+            continue
+
+        if (future_values < 0).any():
+            continue
+
+        if len(previous_values) != HORIZON:
+            continue
+
+        if not np.isfinite(previous_values).all():
+            continue
+
+        if (previous_values < 0).any():
+            continue
+
+        target_mean = float(
+            np.mean(future_values)
+        )
+
+        X_list.append(x_window)
+        y_list.append(target_mean)
+        y_log_list.append(np.log1p(target_mean))
+
+        baseline_persistence_list.append(
+            float(values[i])
+        )
+
+        baseline_previous4_list.append(
+            float(np.mean(previous_values))
+        )
+
+        metadata.append({
+            "iso3": code,
+            "country": country_names.get(code, code),
+            "week_start": full_dates[i],
+        })
+
+if not X_list:
+    raise ValueError(
+        "No s'ha pogut construir cap seqüència. "
+        "Cal revisar la cobertura temporal de les dades."
+    )
+
+X = np.asarray(X_list, dtype=np.float32)
+y = np.asarray(y_list, dtype=np.float32)
+y_log = np.asarray(y_log_list, dtype=np.float32)
+
+baseline_persistence = np.asarray(
+    baseline_persistence_list,
+    dtype=np.float32,
+)
+
+baseline_previous4 = np.asarray(
+    baseline_previous4_list,
+    dtype=np.float32,
+)
+
+meta = pd.DataFrame(metadata)
+meta["week_start"] = pd.to_datetime(meta["week_start"])
+
+print("\nDimensions reconstruïdes:")
+print("X:", X.shape)
+print("y:", y.shape)
+print("Països:", meta["iso3"].nunique())
+print("Variables:", len(FEATURES))
+
+if X.ndim != 3:
+    raise AssertionError("X ha de tenir tres dimensions.")
+
+if X.shape[1] != SEQUENCE_LENGTH:
+    raise AssertionError("La longitud de seqüència no és correcta.")
+
+if X.shape[2] != len(FEATURES):
+    raise AssertionError("El nombre de predictors no és correcte.")
+
+if not np.isfinite(X).all():
+    raise ValueError("X conté valors NaN o infinits.")
+
+if not np.isfinite(y).all():
+    raise ValueError("y conté valors NaN o infinits.")
+
+# Desa el panell de metadades i objectius.
+# Aquest CSV NO és el fitxer d'entrada del model.
+panel = meta.copy()
+panel["target_future_4w_mean_cases"] = y
+panel["target_future_4w_mean_log1p"] = y_log
+
+panel_path = (
+    PANEL_DIR
+    / f"influenza_a_transfer_panel_{OUTPUT_TAG}.csv"
+)
+
+panel.to_csv(panel_path, index=False)
+
+# Desa també les seqüències completes perquè no es perdin els predictors.
+sequence_path = (
+    PANEL_DIR
+    / f"influenza_a_transfer_sequences_{OUTPUT_TAG}.npz"
+)
+
+np.savez_compressed(
+    sequence_path,
+    X=X,
+    y=y,
+    y_log=y_log,
+    baseline_persistence=baseline_persistence,
+    baseline_previous4=baseline_previous4,
+    iso3=meta["iso3"].to_numpy(dtype=str),
+    country=meta["country"].to_numpy(dtype=str),
+    week_start=meta["week_start"].astype(str).to_numpy(),
+    feature_names=np.asarray(FEATURES, dtype=str),
+)
+
+print("Panell de metadades desat:", panel_path)
+print("Seqüències completes desades:", sequence_path)
+
+# =============================================================================
+# 4. PARTICIÓ TEMPORAL AMB PURGA
+# =============================================================================
+
+print("\n[3/10] PARTICIÓ TEMPORAL AMB PURGA DE L'HORITZÓ")
+
+dates = meta["week_start"]
+
+train_mask = dates < TRAIN_CUTOFF
+
+validation_mask = (
+    (dates >= VALIDATION_START)
+    & (dates < VALIDATION_CUTOFF)
+)
+
+test_mask = dates >= TEST_START
+
+if not train_mask.any():
+    raise ValueError("La partició train és buida.")
+
+if not validation_mask.any():
+    raise ValueError("La partició validation és buida.")
+
+if not test_mask.any():
+    raise ValueError("La partició test és buida.")
+
+def report_split(name, mask):
+    selected_dates = dates[mask]
+    selected_countries = meta.loc[mask, "iso3"].nunique()
+
+    print(
+        f"{name}: {int(mask.sum()):,} seqüències | "
+        f"{selected_countries} països | "
+        f"{selected_dates.min().date()} — "
+        f"{selected_dates.max().date()}"
+    )
+
+report_split("TRAIN", train_mask)
+report_split("VALIDATION", validation_mask)
+report_split("TEST", test_mask)
+
+# Comprovacions de no-solapament dels objectius futurs.
+if dates[train_mask].max() + pd.Timedelta(weeks=HORIZON) >= VALIDATION_START:
+    raise AssertionError(
+        "La purga de train no és suficient: "
+        "un objectiu de train arriba a validation."
+    )
+
+if dates[validation_mask].max() + pd.Timedelta(weeks=HORIZON) >= TEST_START:
+    raise AssertionError(
+        "La purga de validation no és suficient: "
+        "un objectiu de validation arriba a test."
+    )
+
+print("Comprovació de purga temporal: CORRECTA")
+
+# Separar totes les matrius.
+X_train_raw = X[train_mask]
+X_val_raw = X[validation_mask]
+X_test_raw = X[test_mask]
+
+y_train = y[train_mask]
+y_val = y[validation_mask]
+y_test = y[test_mask]
+
+y_train_log = y_log[train_mask]
+y_val_log = y_log[validation_mask]
+y_test_log = y_log[test_mask]
+
+baseline_persistence_test = baseline_persistence[test_mask]
+baseline_previous4_test = baseline_previous4[test_mask]
+
+meta_test = meta.loc[test_mask].reset_index(drop=True)
+
+# =============================================================================
+# 5. PREPROCESSAMENT SENSE FUGA D'INFORMACIÓ
+# =============================================================================
+
+print("\n[4/10] AJUSTANT ESCALADORS NOMÉS AMB TRAIN")
+
+n_features = X.shape[2]
+
+x_scaler = StandardScaler()
+y_scaler = StandardScaler()
+
+x_scaler.fit(
+    X_train_raw.reshape(-1, n_features)
+)
+
+y_scaler.fit(
+    y_train_log.reshape(-1, 1)
+)
+
+def transform_x(array):
+    original_shape = array.shape
+
+    transformed = x_scaler.transform(
+        array.reshape(-1, n_features)
+    )
+
+    transformed = transformed.reshape(original_shape)
+
+    if not np.isfinite(transformed).all():
+        raise ValueError("L'escalat de X ha generat valors no finits.")
+
+    return transformed.astype(np.float32)
+
+def transform_y_log(array):
+    transformed = y_scaler.transform(
+        array.reshape(-1, 1)
+    ).ravel()
+
+    if not np.isfinite(transformed).all():
+        raise ValueError("L'escalat de y ha generat valors no finits.")
+
+    return transformed.astype(np.float32)
+
+X_train = transform_x(X_train_raw)
+X_val = transform_x(X_val_raw)
+X_test = transform_x(X_test_raw)
+
+y_train_scaled = transform_y_log(y_train_log)
+y_val_scaled = transform_y_log(y_val_log)
+y_test_scaled = transform_y_log(y_test_log)
+
+def inverse_target(scaled_values):
+    log_values = y_scaler.inverse_transform(
+        np.asarray(scaled_values).reshape(-1, 1)
+    ).ravel()
+
+    # Limitar a valors no negatius abans d'aplicar expm1.
+    log_values = np.maximum(log_values, 0.0)
+
+    result = np.expm1(log_values)
+
+    return np.maximum(result, 0.0)
+
+print("Escalat complet.")
+print("Forma X train:", X_train.shape)
+print("Forma X validation:", X_val.shape)
+print("Forma X test:", X_test.shape)
+
+# =============================================================================
+# 6. CARREGAR CHECKPOINT COVID I VALIDAR L'ARQUITECTURA
+# =============================================================================
+
+print("\n[5/10] CARREGANT I VALIDANT EL CHECKPOINT COVID")
+
+try:
+    source_checkpoint = torch.load(
+        SOURCE_CHECKPOINT,
+        map_location="cpu",
+        weights_only=False,
+    )
+except TypeError:
+    source_checkpoint = torch.load(
+        SOURCE_CHECKPOINT,
+        map_location="cpu",
+    )
+
+if "state_dict" not in source_checkpoint:
+    raise KeyError(
+        "El checkpoint COVID no conté la clau 'state_dict'."
+    )
+
+if source_checkpoint.get("architecture") != "transformer":
+    raise ValueError(
+        "El checkpoint font no és un Transformer."
+    )
+
+source_state = source_checkpoint["state_dict"]
+
+if "position" not in source_state:
+    raise KeyError(
+        "El checkpoint no conté l'embedding posicional 'position'."
+    )
+
+D_MODEL = int(source_state["position"].shape[-1])
+MAX_LENGTH = int(source_state["position"].shape[1])
+
+block_indices = sorted({
+    int(key.split(".")[1])
+    for key in source_state
+    if key.startswith("blocks.")
+})
+
+LAYERS = len(block_indices)
+HEADS = 4
+
+if LAYERS == 0:
+    raise ValueError("No s'han trobat blocs Transformer al checkpoint.")
+
+if D_MODEL % HEADS != 0:
+    raise ValueError(
+        f"d_model={D_MODEL} no és divisible per heads={HEADS}."
+    )
+
+if MAX_LENGTH < SEQUENCE_LENGTH:
+    raise ValueError(
+        "La longitud màxima del checkpoint és inferior a la seqüència objectiu."
+    )
+
+print("Arquitectura font: Transformer")
+print("Dimensions latents:", D_MODEL)
+print("Blocs:", LAYERS)
+print("Caps d'atenció:", HEADS)
+print("Longitud posicional:", MAX_LENGTH)
+print("Predictors COVID originals:", source_checkpoint.get("n_features"))
+print("Predictors objectiu:", n_features)
+
+# Transferim només els blocs interns i la codificació posicional.
+TRANSFERABLE_KEYS = {
+    key
+    for key in source_state
+    if key == "position" or key.startswith("blocks.")
+}
+
+if not TRANSFERABLE_KEYS:
+    raise ValueError("No s'han trobat pesos transferibles.")
+
+def build_model():
+    return TransformerRegressor(
+        n_features=n_features,
+        d_model=D_MODEL,
+        heads=HEADS,
+        layers=LAYERS,
+        dropout=DROPOUT,
+        max_length=MAX_LENGTH,
+    )
+
+def initialize_model(strategy):
+    model = build_model()
+
+    if strategy == "scratch":
+        return model
+
+    target_state = model.state_dict()
+
+    # Validar TOTS els pesos que volem transferir abans de copiar-ne cap.
+    for key in TRANSFERABLE_KEYS:
+        if key not in target_state:
+            raise KeyError(
+                f"El model objectiu no conté la clau {key}."
+            )
+
+        if target_state[key].shape != source_state[key].shape:
+            raise ValueError(
+                f"Dimensions incompatibles a {key}: "
+                f"objectiu={tuple(target_state[key].shape)}, "
+                f"font={tuple(source_state[key].shape)}"
+            )
+
+    # Copiar els pesos de l'encoder.
+    for key in TRANSFERABLE_KEYS:
+        target_state[key] = source_state[key].clone()
+
+    model.load_state_dict(target_state, strict=True)
+
+    # La projecció d'entrada i el cap són nous per a Influenza A.
+    if strategy == "frozen_encoder":
+        for name, parameter in model.named_parameters():
+            parameter.requires_grad = not (
+                name.startswith("blocks.")
+                or name == "position"
+            )
+
+    elif strategy == "full_finetuning":
+        for parameter in model.parameters():
+            parameter.requires_grad = True
+
+    else:
+        raise ValueError(f"Estratègia desconeguda: {strategy}")
+
+    return model
+
+print("Pesos transferibles:", len(TRANSFERABLE_KEYS))
+print("Projecció d'entrada: re inicialitzada")
+print("Cap de predicció: re inicialitzat")
+
+# =============================================================================
+# 7. DATA LOADERS I MÈTRIQUES
+# =============================================================================
+
+print("\n[6/10] PREPARANT ELS DATA LOADERS")
+
+def make_loader(X_array, y_array, shuffle=False):
+    dataset = TensorDataset(
+        torch.from_numpy(
+            np.ascontiguousarray(X_array, dtype=np.float32)
+        ),
+        torch.from_numpy(
+            np.ascontiguousarray(y_array, dtype=np.float32)
+        ),
+    )
+
+    return DataLoader(
+        dataset,
+        batch_size=BATCH_SIZE,
+        shuffle=shuffle,
+        num_workers=0,
+        pin_memory=(DEVICE.type == "cuda"),
+    )
+
+train_loader = make_loader(
+    X_train,
+    y_train_scaled,
+    shuffle=True,
+)
+
+val_loader = make_loader(
+    X_val,
+    y_val_scaled,
+    shuffle=False,
+)
+
+test_loader = make_loader(
+    X_test,
+    y_test_scaled,
+    shuffle=False,
+)
+
+def calculate_metrics(y_true, y_pred):
+    y_true = np.asarray(y_true, dtype=float)
+    y_pred = np.asarray(y_pred, dtype=float)
+
+    return {
+        "mae": float(mean_absolute_error(y_true, y_pred)),
+        "rmse": float(np.sqrt(mean_squared_error(y_true, y_pred))),
+        "r2": float(r2_score(y_true, y_pred)),
+    }
+
+def evaluate_model(model, loader, description="Avaluació"):
+    model.eval()
+
+    losses = []
+    predictions_scaled = []
+    targets_scaled = []
+
+    with torch.no_grad():
+        progress = tqdm(
+            loader,
+            desc=description,
+            leave=False,
+            unit="batch",
+        )
+
+        for xb, yb in progress:
+            xb = xb.to(DEVICE, non_blocking=True)
+            yb = yb.to(DEVICE, non_blocking=True)
+
+            output = model(xb)
+
+            if not torch.isfinite(output).all():
+                raise FloatingPointError(
+                    "El model ha produït prediccions NaN o infinites."
+                )
+
+            loss = nn.functional.mse_loss(output, yb)
+
+            if not torch.isfinite(loss):
+                raise FloatingPointError(
+                    "La loss d'avaluació no és finita."
+                )
+
+            losses.append(float(loss.item()))
+
+            predictions_scaled.extend(
+                output.detach().cpu().numpy().ravel()
+            )
+
+            targets_scaled.extend(
+                yb.detach().cpu().numpy().ravel()
+            )
+
+    predictions_scaled = np.asarray(predictions_scaled)
+    targets_scaled = np.asarray(targets_scaled)
+
+    predictions_raw = inverse_target(predictions_scaled)
+    targets_raw = inverse_target(targets_scaled)
+
+    metrics = calculate_metrics(
+        targets_raw,
+        predictions_raw,
+    )
+
+    return {
+        "loss": float(np.mean(losses)),
+        "metrics": metrics,
+        "predictions": predictions_raw,
+        "targets": targets_raw,
+    }
+
+# =============================================================================
+# 8. ENTRENAMENT AMB EARLY STOPPING
+# =============================================================================
+
+print("\n[7/10] FUNCIONS D'ENTRENAMENT PREPARADES")
+
+def train_strategy(strategy):
+    print("\n" + "=" * 95)
+    print("INICIANT:", strategy.upper())
+    print("=" * 95)
+
+    set_seed(RANDOM_STATE)
+
+    model = initialize_model(strategy).to(DEVICE)
+
+    trainable_parameters = [
+        parameter
+        for parameter in model.parameters()
+        if parameter.requires_grad
+    ]
+
+    n_trainable = sum(
+        parameter.numel()
+        for parameter in trainable_parameters
+    )
+
+    n_total = sum(
+        parameter.numel()
+        for parameter in model.parameters()
+    )
+
+    print(
+        f"Paràmetres entrenables: {n_trainable:,} / {n_total:,}"
+    )
+
+    optimizer = torch.optim.AdamW(
+        trainable_parameters,
+        lr=LEARNING_RATES[strategy],
+        weight_decay=WEIGHT_DECAY,
+    )
+
+    scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
+        optimizer,
+        mode="min",
+        factor=0.5,
+        patience=3,
+        min_lr=1e-6,
+    )
+
+    criterion = nn.MSELoss()
+
+    prefix = (
+        f"transfer_influenza_a_transformer_"
+        f"{strategy}_{OUTPUT_TAG}"
+    )
+
+    checkpoint_path = (
+        MODELS_DIR / f"{prefix}_best.pt"
+    )
+
+    history_path = (
+        METRICS_DIR / f"{prefix}_history.csv"
+    )
+
+    predictions_path = (
+        METRICS_DIR / f"{prefix}_predictions.csv"
+    )
+
+    figure_path = (
+        FIGURES_DIR / f"{prefix}_training.png"
+    )
+
+    best_val_loss = float("inf")
+    best_epoch = 0
+    patience_counter = 0
+    history = []
+
+    training_start = time.time()
+
+    epoch_bar = tqdm(
+        range(1, MAX_EPOCHS + 1),
+        desc=f"Entrenament {strategy}",
+        unit="època",
+    )
+
+    for epoch in epoch_bar:
+        epoch_start = time.time()
+        model.train()
+
+        batch_losses = []
+
+        batch_bar = tqdm(
+            train_loader,
+            desc=f"{strategy} — època {epoch}/{MAX_EPOCHS}",
+            leave=False,
+            unit="batch",
+        )
+
+        for xb, yb in batch_bar:
+            xb = xb.to(DEVICE, non_blocking=True)
+            yb = yb.to(DEVICE, non_blocking=True)
+
+            optimizer.zero_grad(set_to_none=True)
+
+            output = model(xb)
+
+            if not torch.isfinite(output).all():
+                raise FloatingPointError(
+                    f"Prediccions no finites: {strategy}, època {epoch}."
+                )
+
+            loss = criterion(output, yb)
+
+            if not torch.isfinite(loss):
+                raise FloatingPointError(
+                    f"Loss no finita: {strategy}, època {epoch}."
+                )
+
+            loss.backward()
+
+            torch.nn.utils.clip_grad_norm_(
+                trainable_parameters,
+                max_norm=1.0,
+            )
+
+            optimizer.step()
+
+            batch_losses.append(float(loss.item()))
+
+            batch_bar.set_postfix(
+                loss=f"{loss.item():.4f}",
+                lr=f"{optimizer.param_groups[0]['lr']:.2e}",
+            )
+
+        train_loss = float(np.mean(batch_losses))
+
+        # Validació. El test no s'utilitza per seleccionar el model.
+        validation_result = evaluate_model(
+            model,
+            val_loader,
+            description=f"Validació {strategy} {epoch}/{MAX_EPOCHS}",
+        )
+
+        val_loss = validation_result["loss"]
+        val_metrics = validation_result["metrics"]
+
+        scheduler.step(val_loss)
+
+        current_lr = float(
+            optimizer.param_groups[0]["lr"]
+        )
+
+        epoch_seconds = time.time() - epoch_start
+
+        improved = val_loss < best_val_loss
+
+        if improved:
+            best_val_loss = val_loss
+            best_epoch = epoch
+            patience_counter = 0
+
+            # Desa només el millor checkpoint.
+            cpu_state = {
+                key: value.detach().cpu().clone()
+                for key, value in model.state_dict().items()
+            }
+
+            torch.save(
+                {
+                    "state_dict": cpu_state,
+                    "architecture": "transformer",
+                    "strategy": strategy,
+                    "n_features": n_features,
+                    "feature_names": FEATURES,
+                    "sequence_length": SEQUENCE_LENGTH,
+                    "horizon_weeks": HORIZON,
+                    "target_name": "mean_future_4_week_confirmed_cases",
+                    "source_checkpoint": str(SOURCE_CHECKPOINT),
+                    "best_epoch": best_epoch,
+                    "best_validation_loss": best_val_loss,
+                    "random_state": RANDOM_STATE,
+                    "validation_start": str(VALIDATION_START.date()),
+                    "validation_cutoff_exclusive": str(VALIDATION_CUTOFF.date()),
+                    "test_start": str(TEST_START.date()),
+                },
+                checkpoint_path,
+            )
+
+        else:
+            patience_counter += 1
+
+        row = {
+            "epoch": epoch,
+            "train_loss": train_loss,
+            "validation_loss": val_loss,
+            "validation_mae": val_metrics["mae"],
+            "validation_rmse": val_metrics["rmse"],
+            "validation_r2": val_metrics["r2"],
+            "learning_rate": current_lr,
+            "epoch_seconds": epoch_seconds,
+            "best_epoch": best_epoch,
+            "patience_counter": patience_counter,
+        }
+
+        history.append(row)
+
+        elapsed = time.time() - training_start
+        average_epoch = elapsed / epoch
+        remaining_epochs = max(0, MAX_EPOCHS - epoch)
+        eta_minutes = (
+            average_epoch * remaining_epochs / 60
+        )
+
+        tqdm.write(
+            f"[{strategy}] "
+            f"Època {epoch:02d}/{MAX_EPOCHS} | "
+            f"Train loss={train_loss:.5f} | "
+            f"Val loss={val_loss:.5f} | "
+            f"Val MAE={val_metrics['mae']:.3f} | "
+            f"Val RMSE={val_metrics['rmse']:.3f} | "
+            f"Val R²={val_metrics['r2']:.4f} | "
+            f"LR={current_lr:.2e} | "
+            f"{epoch_seconds:.1f}s | "
+            f"Millor època={best_epoch} | "
+            f"Paciencia={patience_counter}/{PATIENCE} | "
+            f"ETA màx.={eta_minutes:.1f} min"
+        )
+
+        epoch_bar.set_postfix(
+            val_loss=f"{val_loss:.4f}",
+            val_mae=f"{val_metrics['mae']:.2f}",
+            best_epoch=best_epoch,
+        )
+
+        if patience_counter >= PATIENCE:
+            tqdm.write(
+                f"EARLY STOPPING: {strategy}, "
+                f"època {epoch}; millor època {best_epoch}."
+            )
+            break
+
+    elapsed_total = time.time() - training_start
+
+    if not checkpoint_path.exists():
+        raise RuntimeError(
+            f"No s'ha generat el millor checkpoint de {strategy}."
+        )
+
+    # Guardar historial.
+    history_df = pd.DataFrame(history)
+    history_df.to_csv(history_path, index=False)
+
+    # Carregar el millor model segons validation.
+    try:
+        best_checkpoint = torch.load(
+            checkpoint_path,
+            map_location=DEVICE,
+            weights_only=False,
+        )
+    except TypeError:
+        best_checkpoint = torch.load(
+            checkpoint_path,
+            map_location=DEVICE,
+        )
+
+    model.load_state_dict(
+        best_checkpoint["state_dict"],
+        strict=True,
+    )
+
+    # Avaluació final única sobre test.
+    test_result = evaluate_model(
+        model,
+        test_loader,
+        description=f"TEST FINAL — {strategy}",
+    )
+
+    test_metrics = test_result["metrics"]
+
+    prediction_df = meta_test.copy()
+
+    prediction_df["y_true_future_4w_mean_cases"] = (
+        test_result["targets"]
+    )
+
+    prediction_df["y_pred_future_4w_mean_cases"] = (
+        test_result["predictions"]
+    )
+
+    prediction_df["strategy"] = strategy
+
+    prediction_df.to_csv(
+        predictions_path,
+        index=False,
+    )
+
+    # Gràfic d'entrenament.
+    fig, axes = plt.subplots(
+        1, 2,
+        figsize=(14, 5),
+    )
+
+    axes[0].plot(
+        history_df["epoch"],
+        history_df["train_loss"],
+        label="Train loss",
+    )
+
+    axes[0].plot(
+        history_df["epoch"],
+        history_df["validation_loss"],
+        label="Validation loss",
+    )
+
+    axes[0].axvline(
+        best_epoch,
+        linestyle="--",
+        label=f"Millor època: {best_epoch}",
+    )
+
+    axes[0].set_title(f"Loss — {strategy}")
+    axes[0].set_xlabel("Època")
+    axes[0].set_ylabel("MSE normalitzat")
+    axes[0].legend()
+    axes[0].grid(alpha=0.25)
+
+    axes[1].plot(
+        history_df["epoch"],
+        history_df["validation_mae"],
+        label="Validation MAE",
+    )
+
+    axes[1].set_title(f"MAE de validació — {strategy}")
+    axes[1].set_xlabel("Època")
+    axes[1].set_ylabel("MAE (casos confirmats)")
+    axes[1].legend()
+    axes[1].grid(alpha=0.25)
+
+    plt.tight_layout()
+    plt.savefig(
+        figure_path,
+        dpi=180,
+        bbox_inches="tight",
+    )
+    plt.show()
+    plt.close(fig)
+
+    result = {
+        "strategy": strategy,
+        **test_metrics,
+        "best_epoch": best_epoch,
+        "epochs_completed": len(history),
+        "best_validation_loss": best_val_loss,
+        "training_seconds": elapsed_total,
+        "n_train": len(X_train),
+        "n_validation": len(X_val),
+        "n_test": len(X_test),
+        "n_trainable_parameters": n_trainable,
+        "checkpoint": str(checkpoint_path),
+        "history": str(history_path),
+        "predictions": str(predictions_path),
+        "figure": str(figure_path),
+    }
+
+    print("\nRESULTAT TEST:", strategy.upper())
+    print(pd.Series(result).to_string())
+
+    return result, prediction_df, history_df
+
+# =============================================================================
+# 9. EXECUTAR LES TRES ESTRATÈGIES
+# =============================================================================
+
+print("\n[8/10] EXECUTANT ELS TRES ENTRENAMENTS")
+
+STRATEGIES = [
+    "scratch",
+    "frozen_encoder",
+    "full_finetuning",
+]
+
+results = []
+prediction_frames = []
+histories = {}
+
+for strategy in STRATEGIES:
+    result, predictions, history = train_strategy(strategy)
+
+    results.append(result)
+    prediction_frames.append(predictions)
+    histories[strategy] = history
+
+# =============================================================================
+# 10. BASELINES, COMPARACIÓ I EXPORTACIÓ
+# =============================================================================
+
+print("\n[9/10] CALCULANT BASELINES I COMPARANT RESULTATS")
+
+# Baseline 1: persistència.
+baseline_persistence_metrics = calculate_metrics(
+    y_test,
+    baseline_persistence_test,
+)
+
+# Baseline 2: mitjana dels quatre valors observats fins a t.
+baseline_previous4_metrics = calculate_metrics(
+    y_test,
+    baseline_previous4_test,
+)
+
+baseline_df = pd.DataFrame([
+    {
+        "model": "persistence_last_week",
+        **baseline_persistence_metrics,
+    },
+    {
+        "model": "mean_previous_four_weeks",
+        **baseline_previous4_metrics,
+    },
+])
+
+baseline_path = (
+    METRICS_DIR
+    / f"transfer_influenza_a_baselines_{OUTPUT_TAG}.csv"
+)
+
+baseline_df.to_csv(
+    baseline_path,
+    index=False,
+)
+
+comparison = pd.DataFrame(results)
+
+comparison_path = (
+    METRICS_DIR
+    / f"transfer_influenza_a_comparison_{OUTPUT_TAG}.csv"
+)
+
+comparison.to_csv(
+    comparison_path,
+    index=False,
+)
+
+all_predictions = pd.concat(
+    prediction_frames,
+    ignore_index=True,
+)
+
+all_predictions_path = (
+    METRICS_DIR
+    / f"transfer_influenza_a_all_predictions_{OUTPUT_TAG}.csv"
+)
+
+all_predictions.to_csv(
+    all_predictions_path,
+    index=False,
+)
+
+# Taula conjunta de models i baselines.
+model_comparison = pd.concat(
+    [
+        comparison[
+            ["strategy", "mae", "rmse", "r2"]
+        ].rename(columns={"strategy": "model"}),
+        baseline_df,
+    ],
+    ignore_index=True,
+)
+
+model_comparison = model_comparison.sort_values(
+    "mae",
+    ascending=True,
+).reset_index(drop=True)
+
+complete_comparison_path = (
+    METRICS_DIR
+    / f"transfer_influenza_a_models_and_baselines_{OUTPUT_TAG}.csv"
+)
+
+model_comparison.to_csv(
+    complete_comparison_path,
+    index=False,
+)
+
+print("\nCOMPARACIÓ DE TOTS ELS MODELS:")
+print(
+    model_comparison.round(4).to_string(index=False)
+)
+
+# Gràfic comparatiu.
+fig, axes = plt.subplots(
+    1, 2,
+    figsize=(15, 5),
+)
+
+axes[0].bar(
+    model_comparison["model"],
+    model_comparison["mae"],
+)
+
+axes[0].set_title("MAE de test — models i baselines")
+axes[0].set_ylabel("MAE (casos confirmats)")
+axes[0].tick_params(axis="x", rotation=25)
+axes[0].grid(axis="y", alpha=0.25)
+
+axes[1].bar(
+    model_comparison["model"],
+    model_comparison["rmse"],
+)
+
+axes[1].set_title("RMSE de test — models i baselines")
+axes[1].set_ylabel("RMSE (casos confirmats)")
+axes[1].tick_params(axis="x", rotation=25)
+axes[1].grid(axis="y", alpha=0.25)
+
+plt.tight_layout()
+
+comparison_figure = (
+    FIGURES_DIR
+    / f"transfer_influenza_a_comparison_{OUTPUT_TAG}.png"
+)
+
+plt.savefig(
+    comparison_figure,
+    dpi=200,
+    bbox_inches="tight",
+)
+
+plt.show()
+plt.close(fig)
+
+# =============================================================================
+# 11. METADADES I RESUM FINAL
+# =============================================================================
+
+print("\n[10/10] DESANT LES METADADES DE L'EXPERIMENT")
+
+best_model = model_comparison.iloc[0]
+
+experiment_metadata = {
+    "experiment": "COVID19_to_InfluenzaA_transfer_learning",
+    "version": OUTPUT_TAG,
+    "source_data": str(RAW_PATH),
+    "source_checkpoint": str(SOURCE_CHECKPOINT),
+    "feature_names": FEATURES,
+    "sequence_length": SEQUENCE_LENGTH,
+    "horizon_weeks": HORIZON,
+    "target": "mean_confirmed_cases_in_next_four_weeks",
+    "target_training_transform": "StandardScaler(log1p(target))",
+    "validation_start": str(VALIDATION_START.date()),
+    "train_cutoff_exclusive": str(TRAIN_CUTOFF.date()),
+    "validation_cutoff_exclusive": str(VALIDATION_CUTOFF.date()),
+    "test_start": str(TEST_START.date()),
+    "n_sequences_total": int(len(X)),
+    "n_countries_total": int(meta["iso3"].nunique()),
+    "n_train": int(train_mask.sum()),
+    "n_validation": int(validation_mask.sum()),
+    "n_test": int(test_mask.sum()),
+    "n_countries_train": int(meta.loc[train_mask, "iso3"].nunique()),
+    "n_countries_validation": int(meta.loc[validation_mask, "iso3"].nunique()),
+    "n_countries_test": int(meta.loc[test_mask, "iso3"].nunique()),
+    "device": str(DEVICE),
+    "random_state": RANDOM_STATE,
+    "max_epochs": MAX_EPOCHS,
+    "early_stopping_patience": PATIENCE,
+    "best_model_by_mae": str(best_model["model"]),
+    "best_mae": float(best_model["mae"]),
+    "best_rmse": float(best_model["rmse"]),
+    "best_r2": float(best_model["r2"]),
+}
+
+metadata_path = (
+    METRICS_DIR
+    / f"transfer_influenza_a_metadata_{OUTPUT_TAG}.json"
+)
+
+with open(
+    metadata_path,
+    "w",
+    encoding="utf-8",
+) as file:
+    json.dump(
+        experiment_metadata,
+        file,
+        ensure_ascii=False,
+        indent=2,
+    )
+
+print("\n" + "=" * 95)
+print("EXPERIMENT COMPLETAT — TRANSFER LEARNING INFLUENZA A")
+print("=" * 95)
+
+print("\nMillor model per MAE:", best_model["model"])
+print("MAE:", round(float(best_model["mae"]), 4))
+print("RMSE:", round(float(best_model["rmse"]), 4))
+print("R²:", round(float(best_model["r2"]), 4))
+
+print("\nParticions:")
+print("Train:", int(train_mask.sum()))
+print("Validation:", int(validation_mask.sum()))
+print("Test:", int(test_mask.sum()))
+
+print("\nResultats desats:")
+print("Panell:", panel_path)
+print("Seqüències completes:", sequence_path)
+print("Comparació models:", comparison_path)
+print("Comparació models + baselines:", complete_comparison_path)
+print("Baselines:", baseline_path)
+print("Prediccions:", all_predictions_path)
+print("Gràfic:", comparison_figure)
+print("Metadades:", metadata_path)
+
+print("\nEls resultats preliminars no s'han sobreescrit.")
+print("No s'han modificat les dades originals ni el codi del repositori.")
+print("FI DEL PIPELINE V3.")

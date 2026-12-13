@@ -1,0 +1,16 @@
+# PROVISIONAL. The operational epidemiological severity definition must be approved in the TFM.
+target:
+  name: future_deaths_per_100k_4w
+  type: regression
+  source_column: new_deaths
+  horizon_weeks: 4
+  population_column: population
+  formula: "sum(new_deaths[t+1:t+4]) / population[t] * 100000"
+  interpretation: "Proxy of reported mortality over the next four ISO weeks; not a clinical severity scale."
+  # Contemporary reports and cumulative counts are excluded; lagged and rolling history remains eligible.
+  exclude_predictor_patterns:
+    - "^new_cases$"
+    - "^new_deaths$"
+    - "^cumulative_cases$"
+    - "^cumulative_deaths$"
+    - "cfr"
