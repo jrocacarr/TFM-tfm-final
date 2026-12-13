@@ -172,6 +172,30 @@ def load_country_metadata():
         "south sudan": "SSD", "east timor": "TLS", "timor-leste": "TLS",
         "eswatini": "SWZ", "turkey": "TUR", "türkiye": "TUR",
         "taiwan": "TWN", "burma": "MMR",
+        "Cook Isl": "COK",
+        "Curacao Isl": "CUW",
+        "Faeroes": "FRO",
+        "Falkland Isl": "FLK",
+        "Northern Marianas": "MNP",
+        "Puerto Rica": "PRI",
+        "Sao Tome + Principe": "STP",
+        "Solomon Isl": "SLB",
+        "St Kitts and Nevis": "KNA",
+        "St Lucia": "LCA",
+        "St Vincent": "VCT",
+        "Vanatu": "VUT",
+        "Cook Isl": "COK",
+        "Curacao Isl": "CUW",
+        "Faeroes": "FRO",
+        "Falkland Isl": "FLK",
+        "Northern Marianas": "MNP",
+        "Puerto Rica": "PRI",
+        "Sao Tome + Principe": "STP",
+        "Solomon Isl": "SLB",
+        "St Kitts and Nevis": "KNA",
+        "St Lucia": "LCA",
+        "St Vincent": "VCT",
+        "Vanatu": "VUT",
     }
     name_to_iso3.update({k.casefold(): v for k, v in aliases.items()})
 
@@ -506,6 +530,56 @@ for path in cru_files:
     except Exception as exc:
         raise RuntimeError(f"Error llegint {path.name}: {exc}") from exc
 
+# ============================================================
+# AUDITORIA DE FITXERS CRU-CY PER PAÍS
+# ============================================================
+
+files_by_iso3 = {}
+
+for path in cru_files:
+    match = pattern.match(path.name)
+    if not match:
+        continue
+
+    country_name = match.group(1).replace("_", " ").strip()
+    variable = match.group(2).lower()
+
+    if variable not in CRU_VARIABLES or country_name.casefold() == "all":
+        continue
+
+    iso3 = map_country_name(country_name)
+
+    if iso3:
+        files_by_iso3.setdefault(iso3, set()).add(variable)
+
+panel_countries = set(panel["iso3"].dropna().unique())
+
+audit_cru = pd.DataFrame([
+    {
+        "iso3": iso,
+        "files_found": iso in files_by_iso3,
+        "n_variables": len(files_by_iso3.get(iso, set())),
+        "variables_found": sorted(files_by_iso3.get(iso, set()))
+    }
+    for iso in sorted(panel_countries)
+])
+
+print("\nAUDITORIA CRU-CY: PAÏSOS DEL PANEL")
+print("Països al panell:", len(panel_countries))
+print("Països amb fitxers CRU:", audit_cru["files_found"].sum())
+print("Països sense fitxers CRU:", (~audit_cru["files_found"]).sum())
+
+print("\nPAÏSOS SENSE CAP FITXER CRU:")
+print(audit_cru.loc[~audit_cru["files_found"]].to_string(index=False))
+
+print("\nPAÏSOS AMB FITXERS PERÒ MENYS DE 10 VARIABLES:")
+print(audit_cru.loc[
+    audit_cru["files_found"] & (audit_cru["n_variables"] < 10)
+].to_string(index=False))
+
+print("\nNOMS CRU NO MAPEJATS:")
+print(sorted(cru_unmapped))
+
 if not climate_records:
     raise RuntimeError("No s'ha pogut llegir cap fitxer CRU-CY. Revisa l'estructura dels .per.")
 climate = pd.DataFrame([
@@ -517,6 +591,107 @@ for variable in sorted(CRU_VARIABLES):
         climate[variable] = np.nan
 if climate.duplicated(["iso3", "climate_month"]).any():
     raise ValueError("CRU-CY ha generat claus país-mes duplicades.")
+
+
+# ============================================================
+# AUDITORIA DE COBERTURA CLIMÀTICA REAL ABANS DE LA FUSIÓ
+# ============================================================
+
+climate_cols = sorted(CRU_VARIABLES)
+
+# Mesos que realment necessita el panell epidemiològic.
+requested_climate = (
+    panel[["iso3", "week_start"]]
+    .assign(
+        climate_month=lambda x: (
+            x["week_start"].dt.to_period("M") - CLIMATE_LAG_MONTHS
+        ).dt.to_timestamp()
+    )[["iso3", "climate_month"]]
+    .drop_duplicates()
+)
+
+# Comprovar si existeix la clau i quants valors climàtics són vàlids.
+climate_check = requested_climate.merge(
+    climate,
+    on=["iso3", "climate_month"],
+    how="left",
+    indicator=True,
+    validate="one_to_one"
+)
+
+climate_check["n_valid_climate_vars"] = (
+    climate_check[climate_cols].notna().sum(axis=1)
+)
+
+climate_check["has_any_climate"] = (
+    climate_check["n_valid_climate_vars"] > 0
+)
+
+climate_check["has_all_climate"] = (
+    climate_check["n_valid_climate_vars"] == len(climate_cols)
+)
+
+# Resum per país.
+climate_country_audit = (
+    climate_check.groupby("iso3")
+    .agg(
+        requested_months=("climate_month", "size"),
+        matched_months=("_merge", lambda x: (x == "both").sum()),
+        months_with_any_climate=("has_any_climate", "sum"),
+        months_with_all_10=("has_all_climate", "sum"),
+    )
+)
+
+climate_country_audit["coverage_any_pct"] = (
+    climate_country_audit["months_with_any_climate"]
+    / climate_country_audit["requested_months"] * 100
+)
+
+climate_country_audit["coverage_all10_pct"] = (
+    climate_country_audit["months_with_all_10"]
+    / climate_country_audit["requested_months"] * 100
+)
+
+print("\n========== AUDITORIA CLIMÀTICA REAL ==========")
+print("Països al panell:", climate_country_audit.shape[0])
+print("Combinacions país-mes requerides:", len(climate_check))
+print("Claus amb fitxer/registres CRU:", (climate_check["_merge"] == "both").sum())
+print("Mesos amb almenys una variable climàtica:", climate_check["has_any_climate"].sum())
+print("Mesos amb les 10 variables climàtiques:", climate_check["has_all_climate"].sum())
+
+print("\nVALORS VÀLIDS PER VARIABLE:")
+print(climate_check[climate_cols].notna().sum().to_string())
+
+print("\nPAÏSOS SENSE CAP MES AMB CLIMA VÀLID:")
+print(
+    climate_country_audit.loc[
+        climate_country_audit["months_with_any_climate"] == 0
+    ].to_string()
+)
+
+print("\nPAÏSOS AMB COBERTURA CLIMÀTICA INFERIOR AL 50%:")
+print(
+    climate_country_audit.loc[
+        climate_country_audit["coverage_any_pct"] < 50
+    ].sort_values("coverage_any_pct").round(2).to_string()
+)
+
+print("\nDISTRIBUCIÓ DE COBERTURA PER PAÍS:")
+print(
+    climate_country_audit[
+        ["coverage_any_pct", "coverage_all10_pct"]
+    ].describe().round(2).to_string()
+)
+
+# Mostrar alguns mesos sense cap valor climàtic.
+print("\nEXEMPLES DE MESOS SENSE CAP VARIABLE CLIMÀTICA:")
+print(
+    climate_check.loc[
+        ~climate_check["has_any_climate"],
+        ["iso3", "climate_month", "n_valid_climate_vars"]
+    ].head(30).to_string(index=False)
+)
+
 
 # El dilluns de la setmana determina el mes de referència; s'uneix el mes anterior.
 month_period = panel["week_start"].dt.to_period("M") - CLIMATE_LAG_MONTHS
