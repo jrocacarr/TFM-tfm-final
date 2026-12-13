@@ -55,8 +55,15 @@ CRU_DIR = RAW / "cru_cy_4.10"  # còpia completa, inclòs Ascension.tmn.per
 MIN_VALID_OBSERVATIONS_PER_WEEK = 1
 ANNUAL_RELEASE_LAG_YEARS = 2
 CLIMATE_LAG_MONTHS = 1
-REFERENCE_START = 2020
-REFERENCE_END = 2022
+
+# Referència epidemiològica i socioeconòmica.
+# No és una normal climàtica.
+INDEX_REFERENCE_START = 2020
+INDEX_REFERENCE_END = 2022
+
+# Criteris de disponibilitat dels components.
+IES_MIN_COMPONENTS = 1
+VSE_MIN_COMPONENTS = 2
 HORIZON_WEEKS = 4
 ALLOW_OVERWRITE = False
 
@@ -517,40 +524,340 @@ panel["climate_month"] = month_period.dt.to_timestamp()
 panel = panel.merge(climate, on=["iso3", "climate_month"], how="left", validate="many_to_one")
 panel = panel.drop(columns=["climate_month"])
 
+
 # ---------------------------------------------------------------------
-# 7. Taxes, índex IES, VSE/IGC i objectiu futur
+# 7. TAXES, ÍNDEX IES, VSE I IGC
 # ---------------------------------------------------------------------
-pop = pd.to_numeric(panel.get("population_total", np.nan), errors="coerce")
+
+# ============================================================
+# 7.1. TAXES EPIDEMIOLÒGIQUES PER MILIÓ D'HABITANTS
+# ============================================================
+
+pop = pd.to_numeric(
+    panel.get("population_total", np.nan),
+    errors="coerce"
+)
+
 pop = pop.where(pop > 0)
-panel["who_cases_per_million"] = pd.to_numeric(panel["who_new_cases"], errors="coerce") / pop * 1_000_000
-panel["who_deaths_per_million"] = pd.to_numeric(panel["who_new_deaths"], errors="coerce") / pop * 1_000_000
-panel.loc[panel["who_cases_per_million"] < 0, "who_cases_per_million"] = np.nan
-panel.loc[panel["who_deaths_per_million"] < 0, "who_deaths_per_million"] = np.nan
-panel["log_cases_per_million"] = np.log1p(panel["who_cases_per_million"])
-panel["log_deaths_per_million"] = np.log1p(panel["who_deaths_per_million"])
 
-reference_mask = panel["iso_year"].between(REFERENCE_START, REFERENCE_END)
+panel["who_cases_per_million"] = (
+    pd.to_numeric(panel["who_new_cases"], errors="coerce")
+    / pop * 1_000_000
+)
+
+panel["who_deaths_per_million"] = (
+    pd.to_numeric(panel["who_new_deaths"], errors="coerce")
+    / pop * 1_000_000
+)
+
+panel.loc[
+    panel["who_cases_per_million"] < 0,
+    "who_cases_per_million"
+] = np.nan
+
+panel.loc[
+    panel["who_deaths_per_million"] < 0,
+    "who_deaths_per_million"
+] = np.nan
+
+panel["log_cases_per_million"] = np.log1p(
+    panel["who_cases_per_million"]
+)
+
+panel["log_deaths_per_million"] = np.log1p(
+    panel["who_deaths_per_million"]
+)
+
+
+# ============================================================
+# 7.2. PERÍODE DE REFERÈNCIA
+# ============================================================
+
+reference_mask = panel["iso_year"].between(
+    INDEX_REFERENCE_START,
+    INDEX_REFERENCE_END
+)
+
+
+# ============================================================
+# 7.3. IES: ÍNDEX EPIDEMIOLÒGIC-SANITARI
+# ============================================================
+
 panel["ies_incidence_component"] = robust_normalize(
-    panel["log_cases_per_million"], reference_mask
+    panel["log_cases_per_million"],
+    reference_mask
 )
+
 panel["ies_mortality_component"] = robust_normalize(
-    panel["log_deaths_per_million"], reference_mask
+    panel["log_deaths_per_million"],
+    reference_mask
 )
 
+IES_COMPONENTS = [
+    "ies_incidence_component",
+    "ies_mortality_component"
+]
+
+# Conservar la versió estricta original.
+panel["ies_original"] = (
+    panel[IES_COMPONENTS].mean(axis=1, skipna=False)
+)
+
+# Nombre de components disponibles.
+panel["ies_n_components"] = (
+    panel[IES_COMPONENTS].notna().sum(axis=1)
+)
+
+# Reconstrucció amb els components disponibles.
 panel["ies"] = (
-    0.5 * panel["ies_incidence_component"]
-    + 0.5 * panel["ies_mortality_component"]
+    panel[IES_COMPONENTS].mean(axis=1, skipna=True)
 )
 
-# VSE descriptiu: demografia, nivell econòmic invers i serveis bàsics inversos.
-panel["vse_age65_component"] = robust_normalize(panel["population_65_plus_pct"], reference_mask)
-panel["vse_gdp_component"] = robust_normalize(np.log1p(pd.to_numeric(panel["gdp_per_capita_ppp"], errors="coerce")),
-                                               reference_mask, higher_is_more=False)
-water_norm = robust_normalize(panel["jmp_drinking_water_basic_pct"], reference_mask, higher_is_more=False)
-sanitation_norm = robust_normalize(panel["jmp_sanitation_basic_pct"], reference_mask, higher_is_more=False)
-panel["vse_basic_services_component"] = pd.concat([water_norm, sanitation_norm], axis=1).mean(axis=1, skipna=False)
-panel["vse"] = panel[["vse_age65_component", "vse_gdp_component", "vse_basic_services_component"]].mean(axis=1, skipna=False)
-panel["igc"] = 0.75 * panel["ies"] + 0.25 * panel["vse"]
+panel.loc[
+    panel["ies_n_components"] < IES_MIN_COMPONENTS,
+    "ies"
+] = np.nan
+
+panel["ies_partial"] = (
+    (
+        panel["ies_n_components"] < len(IES_COMPONENTS)
+    )
+    & panel["ies"].notna()
+).astype("int8")
+
+
+# ============================================================
+# 7.4. VSE: ÍNDEX DE VULNERABILITAT SOCIOECONÒMICA
+# ============================================================
+
+# Envelliment demogràfic.
+panel["vse_age65_component"] = robust_normalize(
+    panel["population_65_plus_pct"],
+    reference_mask
+)
+
+# Menor PIB per càpita implica més vulnerabilitat.
+panel["vse_gdp_component"] = robust_normalize(
+    np.log1p(
+        pd.to_numeric(
+            panel["gdp_per_capita_ppp"],
+            errors="coerce"
+        )
+    ),
+    reference_mask,
+    higher_is_more=False
+)
+
+# Serveis bàsics: menor cobertura implica més vulnerabilitat.
+panel["vse_water_component"] = robust_normalize(
+    panel["jmp_drinking_water_basic_pct"],
+    reference_mask,
+    higher_is_more=False
+)
+
+panel["vse_sanitation_component"] = robust_normalize(
+    panel["jmp_sanitation_basic_pct"],
+    reference_mask,
+    higher_is_more=False
+)
+
+# Nombre de serveis disponibles.
+SERVICE_COMPONENTS = [
+    "vse_water_component",
+    "vse_sanitation_component"
+]
+
+panel["vse_services_n_components"] = (
+    panel[SERVICE_COMPONENTS].notna().sum(axis=1)
+)
+
+# Mitjana dels serveis disponibles.
+panel["vse_basic_services_component"] = (
+    panel[SERVICE_COMPONENTS].mean(
+        axis=1,
+        skipna=True
+    )
+)
+
+# No es calcula el component de serveis si no n'hi ha cap.
+panel.loc[
+    panel["vse_services_n_components"] == 0,
+    "vse_basic_services_component"
+] = np.nan
+
+
+# ============================================================
+# 7.5. VSE: AGREGACIÓ DELS COMPONENTS
+# ============================================================
+
+VSE_COMPONENTS = [
+    "vse_age65_component",
+    "vse_gdp_component",
+    "vse_basic_services_component"
+]
+
+# Conservar la versió estricta original.
+panel["vse_original"] = (
+    panel[VSE_COMPONENTS].mean(axis=1, skipna=False)
+)
+
+panel["vse_n_components"] = (
+    panel[VSE_COMPONENTS].notna().sum(axis=1)
+)
+
+# Mitjana dels components disponibles.
+panel["vse"] = (
+    panel[VSE_COMPONENTS].mean(
+        axis=1,
+        skipna=True
+    )
+)
+
+# Exigim almenys dos dels tres components.
+panel.loc[
+    panel["vse_n_components"] < VSE_MIN_COMPONENTS,
+    "vse"
+] = np.nan
+
+panel["vse_partial"] = (
+    (
+        panel["vse_n_components"] < len(VSE_COMPONENTS)
+    )
+    & panel["vse"].notna()
+).astype("int8")
+
+
+# ============================================================
+# 7.6. IGC: ÍNDEX GLOBAL ORIGINAL
+# ============================================================
+
+# Es manté la ponderació original:
+# IES = 75%
+# VSE = 25%
+
+panel["igc_original"] = (
+    0.75 * panel["ies_original"]
+    + 0.25 * panel["vse_original"]
+)
+
+# Índex global reconstruït.
+# Es calcula únicament quan IES i VSE estan disponibles.
+
+valid_igc = panel[
+    ["ies", "vse"]
+].notna().all(axis=1)
+
+panel["igc"] = (
+    0.75 * panel["ies"]
+    + 0.25 * panel["vse"]
+)
+
+panel.loc[
+    ~valid_igc,
+    "igc"
+] = np.nan
+
+panel["igc_partial"] = (
+    (
+        panel["ies_partial"].astype(bool)
+        | panel["vse_partial"].astype(bool)
+    )
+    & valid_igc
+).astype("int8")
+
+
+# ============================================================
+# 7.7. VALIDACIONS
+# ============================================================
+
+for col in [
+    "ies_incidence_component",
+    "ies_mortality_component",
+    "vse_age65_component",
+    "vse_gdp_component",
+    "vse_water_component",
+    "vse_sanitation_component",
+    "vse_basic_services_component",
+    "ies",
+    "vse",
+    "igc",
+]:
+    values = panel[col].dropna()
+
+    if not values.between(0, 1).all():
+        raise ValueError(
+            f"{col} conté valors fora del rang [0, 1]."
+        )
+
+# Comprovar que no existeixen índexs sense components.
+if (
+    (panel["ies_n_components"] == 0)
+    & panel["ies"].notna()
+).any():
+    raise ValueError("IES disponible sense cap component.")
+
+if (
+    (panel["vse_n_components"] < VSE_MIN_COMPONENTS)
+    & panel["vse"].notna()
+).any():
+    raise ValueError("VSE disponible amb menys de dos components.")
+
+if (
+    valid_igc
+    != panel["igc"].notna()
+).any():
+    raise ValueError("Inconsistència en la disponibilitat de l'IGC.")
+
+
+# ============================================================
+# 7.8. RESUM DE COBERTURA
+# ============================================================
+
+print("\n========== COBERTURA DELS ÍNDEXS ==========")
+
+for col in [
+    "ies_original",
+    "ies",
+    "vse_original",
+    "vse",
+    "igc_original",
+    "igc",
+]:
+    print(
+        f"{col:20s}",
+        f"vàlids={panel[col].notna().sum():7,}",
+        f"cobertura={panel[col].notna().mean()*100:6.2f}%"
+    )
+
+print("\nComponents IES:")
+print(
+    panel["ies_n_components"]
+    .value_counts()
+    .sort_index()
+    .to_string()
+)
+
+print("\nComponents VSE:")
+print(
+    panel["vse_n_components"]
+    .value_counts()
+    .sort_index()
+    .to_string()
+)
+
+print("\nServeis bàsics disponibles:")
+print(
+    panel["vse_services_n_components"]
+    .value_counts()
+    .sort_index()
+    .to_string()
+)
+
+print("\nÍndexs parcials:")
+print("IES parcial:", panel["ies_partial"].sum())
+print("VSE parcial:", panel["vse_partial"].sum())
+print("IGC parcial:", panel["igc_partial"].sum())
+
 
 # Retards i mitjanes mòbils: només valors presents i anteriors.
 panel = panel.sort_values(["iso3", "week_start"]).reset_index(drop=True)
